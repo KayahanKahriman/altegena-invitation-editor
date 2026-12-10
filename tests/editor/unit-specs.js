@@ -97,4 +97,65 @@
 		AltegenaSteps.saveAutosave(bad, 1, {});
 		T.eq(AltegenaSteps.loadProgress(null, 1), []);
 	});
+
+	/* ---- editor-zoom.js ---- */
+	var stage = { w: 292, h: 150 };
+	var canvas = { w: 1345, h: 955 };
+	var near = function (a, b) { return Math.abs(a - b) < 1e-6; };
+
+	T.test('small centred box uses minimum region', function () {
+		var v = AltegenaZoom.fitBox(stage, canvas, { x: 600, y: 300, w: 100, h: 40 });
+		T.ok(near(v.scale, 292 / (0.4 * 1345)), 'scale ' + v.scale);
+		// Region is centred on the box.
+		var cx = (-v.tx + stage.w / 2) / v.scale;
+		T.ok(Math.abs(cx - 650) < 1e-6, 'centre x ' + cx);
+	});
+
+	T.test('region keeps stage aspect', function () {
+		var v = AltegenaZoom.fitBox(stage, canvas, { x: 200, y: 300, w: 900, h: 60 });
+		var rw = stage.w / v.scale;
+		var rh = stage.h / v.scale;
+		T.ok(near(rw / rh, 292 / 150), 'aspect ' + rw / rh);
+		T.ok(near(rw, 900 + 2 * 0.08 * 1345), 'padded width ' + rw);
+	});
+
+	T.test('box at left edge clamps to canvas', function () {
+		var v = AltegenaZoom.fitBox(stage, canvas, { x: 0, y: 300, w: 100, h: 40 });
+		T.ok(near(v.tx, 0), 'tx ' + v.tx);
+	});
+
+	T.test('box at bottom-right clamps', function () {
+		var v = AltegenaZoom.fitBox(stage, canvas, { x: 1300, y: 930, w: 45, h: 25 });
+		T.ok(-v.tx / v.scale + stage.w / v.scale <= canvas.w + 1e-6, 'right edge');
+		T.ok(-v.ty / v.scale + stage.h / v.scale <= canvas.h + 1e-6, 'bottom edge');
+		T.ok(v.tx <= 0 && v.ty <= 0, 'no gap at top-left');
+	});
+
+	T.test('huge box falls back to fitAll', function () {
+		var v = AltegenaZoom.fitBox(stage, canvas, { x: 0, y: 0, w: 1345, h: 955 });
+		T.eq(v, AltegenaZoom.fitAll(stage, canvas, 0));
+	});
+
+	T.test('tall box wider than canvas is centred horizontally', function () {
+		var v = AltegenaZoom.fitBox(stage, canvas, { x: 600, y: 100, w: 40, h: 700 });
+		var rw = stage.w / v.scale;
+		T.ok(rw > canvas.w, 'region wider than canvas');
+		T.ok(near(-v.tx / v.scale, (canvas.w - rw) / 2), 'centred');
+		T.ok(-v.ty / v.scale >= -1e-6, 'top inside');
+	});
+
+	T.test('zero-size box uses minimum region', function () {
+		var v = AltegenaZoom.fitBox(stage, canvas, { x: 700, y: 500, w: 0, h: 0 });
+		T.ok(isFinite(v.scale) && isFinite(v.tx) && isFinite(v.ty), 'finite');
+		T.ok(near(v.scale, 292 / (0.4 * 1345)), 'scale ' + v.scale);
+	});
+
+	T.test('fitAll centres', function () {
+		var st = { w: 1000, h: 600 };
+		var v = AltegenaZoom.fitAll(st, canvas, 20);
+		var s = Math.min(960 / 1345, 560 / 955);
+		T.ok(near(v.scale, s), 'scale');
+		T.ok(near(v.tx, (1000 - 1345 * s) / 2), 'tx');
+		T.ok(near(v.ty, (600 - 955 * s) / 2), 'ty');
+	});
 })();
