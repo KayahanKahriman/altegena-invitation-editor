@@ -213,6 +213,7 @@
 
 			var canvas = this.config.canvas;
 			this.$canvas.css({ width: canvas.width + 'px', height: canvas.height + 'px' });
+			$root[0].style.setProperty('--ed-card-aspect', String(canvas.width / canvas.height));
 			if (canvas.bg_image) {
 				this.$canvas.css('background-image', 'url("' + String(canvas.bg_image).replace(/"/g, '\\"') + '")');
 			}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the editor test pages in headless Chrome and prints their results.
+# Runs the editor test pages in headless Chrome (via cdp.mjs, Node >= 22) and prints their results.
 # Usage: bash tests/editor/run.sh   (exit 1 when any run has failures)
 set -u
 
@@ -22,15 +22,8 @@ for run in "${RUNS[@]}"; do
 		continue
 	fi
 	url="file://$(printf '%s' "$DIR/$page" | sed 's/ /%20/g')"
-	profile="$(mktemp -d)"
-	# perl alarm: a hung page (e.g. navigated away) fails the run instead of blocking.
-	out="$(perl -e 'alarm shift; exec @ARGV' 90 "$CHROME" --headless=new --disable-gpu --no-first-run --no-default-browser-check \
-		--user-data-dir="$profile" --window-size="$w,$h" --allow-file-access-from-files \
-		--virtual-time-budget=20000 --dump-dom "$url" 2>/dev/null)"
-	rm -rf "$profile"
-	result="$(printf '%s' "$out" | sed -n '/<pre id="altegena-test-results">/,/<\/pre>/p' \
-		| sed -e 's/.*<pre id="altegena-test-results">//' -e 's/<\/pre>.*//' \
-		-e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&quot;/"/g' -e 's/&amp;/\&/g')"
+	# cdp.mjs emulates the device size exactly (a plain --window-size cannot go below 500px).
+	result="$(perl -e 'alarm shift; exec @ARGV' 90 node "$DIR/cdp.mjs" results "$url" "$w" "$h")"
 	echo "== $page @ ${w}x${h}"
 	if [ -z "$result" ]; then
 		echo "NO RESULTS (page crashed or timed out)"

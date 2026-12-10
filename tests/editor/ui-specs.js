@@ -808,4 +808,70 @@
 		T.ok(rect(root().find('.altegena-ed__cart')).height >= 46, 'cart');
 		T.ok(rect(root().find('.altegena-ed__share')).height >= 44, 'share');
 	});
+
+	/* ---------------- Task 8: visual finish ---------------- */
+
+	T.test('paper texture only inside the editor', function () {
+		openEditor();
+		var canvas = root().find('.altegena-canvas')[0];
+		['::before', '::after'].forEach(function (pe) {
+			var cs = getComputedStyle(canvas, pe);
+			T.ok(cs.content !== 'none', pe + ' present');
+			T.eq(cs.mixBlendMode, 'multiply', pe + ' blend');
+			T.eq(cs.pointerEvents, 'none', pe + ' pointer-events');
+			T.ok(cs.backgroundImage.indexOf('data:image/svg+xml') !== -1, pe + ' svg texture');
+		});
+		T.ok(getComputedStyle(canvas).boxShadow !== 'none', 'shadow');
+		// Taps still reach the layers through the texture.
+		var r = rect(layer('saat'));
+		var hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+		T.ok(hit === layer('saat')[0], 'layer receives taps');
+	});
+
+	T.test('focus ring uses the accent colour', function () {
+		// :focus-visible only matches after keyboard use, so check the rule itself.
+		var rule = null;
+		Array.prototype.forEach.call(document.styleSheets, function (sheet) {
+			var rules;
+			try { rules = sheet.cssRules; } catch (e) { return; }
+			Array.prototype.forEach.call(rules || [], function (r) {
+				if (r.selectorText === '#card-designer :focus-visible') { rule = r; }
+			});
+		});
+		T.ok(rule, 'focus-visible rule present');
+		var outline = rule.style.getPropertyValue('outline');
+		T.ok(/2px solid var\(--ed-accent\)/.test(outline), 'outline: ' + outline);
+	});
+
+	/* ---------------- Screenshot states (shots.sh: ui.html?shot=<state>) ---------------- */
+
+	var shot = (/[?&]shot=([a-z0-9]+)/.exec(location.search) || [])[1];
+	if (shot) {
+		window.AltegenaShot = function () {
+			E.historyApi = new FakeHistory();
+			try { localStorage.clear(); } catch (e) { /* ignore */ }
+			E.reset(window.ALTEGENA_FIXTURE);
+			if (shot === 'trigger') {
+				return;
+			}
+			openEditor();
+			var real = { tarih: '14 Haziran 2025 Cumartesi', saat: 'Kokteyl 19.00 · Nikâh 20.00', salon_adi: 'Kadıköy Evlendirme Dairesi', salon: 'A Salonu · Kadıköy / İstanbul', mesaj: 'Bu özel günümüzde siz değerli\ndost ve akrabalarımızı aramızda\ngörmekten mutluluk duyarız' };
+			Object.keys(real).forEach(function (id) {
+				E.goTo(E.state.steps.map(function (st) { return st.id; }).indexOf(id));
+				type(real[id]);
+			});
+			if (shot === 'step3' || shot === 'sheet') {
+				E.goTo(2);
+				if (shot === 'sheet') { E.openSheet(); }
+			} else if (shot === 'step6') {
+				E.goTo(5);
+			} else if (shot === 'review' || shot === 'share') {
+				review();
+				if (shot === 'share') {
+					E.showShareDialog({ url: 'https://ornek.test/davetiye/abc', imageUrl: 'fixtures/paper.svg', imageDataUrl: 'data:image/png;base64,' });
+				}
+			}
+			document.activeElement.blur();
+		};
+	}
 })(jQuery);

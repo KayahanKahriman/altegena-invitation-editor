@@ -236,8 +236,21 @@ body.admin-bar #card-designer.altegena-ed {
 	font-size: 15px;
 	font-weight: 600;
 	white-space: nowrap;
-	/* The visible pill (34px) is shorter than its 44px hit area. */
-	background: linear-gradient(var(--ed-soft), var(--ed-soft)) center / 100% 34px no-repeat;
+	position: relative;
+	isolation: isolate;
+}
+
+/* The visible pill (34px) is shorter than its 44px hit area. */
+#card-designer .altegena-ed__pill::before {
+	content: "";
+	position: absolute;
+	top: 5px;
+	right: 0;
+	bottom: 5px;
+	left: 0;
+	z-index: -1;
+	border-radius: 999px;
+	background: var(--ed-soft);
 }
 
 #card-designer .altegena-ed__pill-label {
@@ -284,9 +297,12 @@ body.admin-bar #card-designer.altegena-ed {
 	flex-direction: column;
 }
 
+/* Phone: the stage has the card's proportions and gives way first when the
+   keyboard opens; the panel keeps what its content needs (at most 70%). */
 #card-designer .altegena-ed__stage {
 	position: relative;
-	flex: 0 0 36%;
+	flex: 0 1 auto;
+	aspect-ratio: var(--ed-card-aspect, 1.41);
 	min-height: 120px;
 	overflow: hidden;
 	background: var(--ed-stage);
@@ -297,12 +313,12 @@ body.admin-bar #card-designer.altegena-ed {
 	top: 0;
 	left: 0;
 	transform-origin: 0 0;
-	box-shadow: 0 6px 18px rgba(50, 38, 16, .22);
 }
 
 #card-designer .altegena-ed__panel {
-	flex: 1 1 auto;
+	flex: 1 0 auto;
 	min-height: 0;
+	max-height: 70%;
 	display: flex;
 	flex-direction: column;
 	overflow-y: auto;
@@ -322,6 +338,40 @@ body.admin-bar #card-designer.altegena-ed {
 #card-designer .altegena-layer.is-current {
 	box-shadow: 0 0 0 4px var(--ed-accent);
 	border-radius: 4px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Paper texture (editor only; moved from the dm-omni theme, values unchanged)
+ * Two overlays: ::before macro crumple (feDiffuseLighting), ::after fine grain.
+ * multiply keeps white areas, pointer-events: none keeps layers tappable. The
+ * share capture clone lives outside #card-designer and stays texture-free.
+ * ------------------------------------------------------------------------- */
+
+#card-designer .altegena-canvas {
+	box-shadow:
+		0 8px 24px rgba(50, 38, 16, .20),
+		0 28px 70px rgba(50, 38, 16, .12);
+}
+
+#card-designer .altegena-canvas::before {
+	content:'';
+	position:absolute; inset:0;
+	background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='600' height='600'><filter id='p'><feTurbulence baseFrequency='0.011' numOctaves='5' seed='3'/><feDiffuseLighting surfaceScale='3.5' lighting-color='%23ffffff'><feDistantLight azimuth='135' elevation='55'/></feDiffuseLighting></filter><rect width='600' height='600' filter='url(%23p)'/></svg>");
+	background-size:100% 100%;
+	background-repeat:no-repeat;
+	opacity:.35;
+	mix-blend-mode:multiply;
+	pointer-events:none;
+}
+
+#card-designer .altegena-canvas::after {
+	content:'';
+	position:absolute; inset:0;
+	background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 240'><filter id='n'><feTurbulence baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.4 0 0 0 0 0.25 0 0 0 0.6 0'/></filter><rect width='240' height='240' filter='url(%23n)'/></svg>");
+	background-size:220px 220px;
+	opacity:.28;
+	mix-blend-mode:multiply;
+	pointer-events:none;
 }
 
 /* ---------------------------------------------------------------------------
@@ -600,6 +650,7 @@ body.admin-bar #card-designer.altegena-ed {
 	#card-designer .altegena-ed__stage {
 		flex: 1 1 auto;
 		min-height: 0;
+		aspect-ratio: auto;
 	}
 
 	#card-designer .altegena-ed__step {
@@ -613,6 +664,8 @@ body.admin-bar #card-designer.altegena-ed {
 	#card-designer .altegena-ed__panel {
 		flex: 0 0 380px;
 		width: 380px;
+		max-height: none;
+		min-height: 0;
 		overflow: hidden;
 		border-left: 1px solid var(--ed-line);
 	}
@@ -662,7 +715,6 @@ body.admin-bar #card-designer.altegena-ed {
 	display: flex;
 	flex: 1 1 auto;
 	flex-direction: column;
-	min-height: 100%;
 }
 
 #card-designer .altegena-ed__review-body {
