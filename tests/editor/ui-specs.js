@@ -554,4 +554,258 @@
 		fakeHistory.back();
 		return waitFor(function () { return !E.isOpen(); });
 	});
+
+	/* ---------------- Task 7: review, cart, share ---------------- */
+
+	function changeAll(except) {
+		E.state.steps.forEach(function (st, i) {
+			if ((except || []).indexOf(st.id) !== -1) { return; }
+			E.goTo(i);
+			type(st.defaultText + ' (yeni)');
+		});
+	}
+	function review() { E.goTo(E.state.steps.length); }
+	function stubAjax(result) {
+		var calls = [];
+		var orig = $.ajax;
+		var d = $.Deferred();
+		$.ajax = function (opts) {
+			calls.push(opts);
+			if (result === 'ok') { d.resolve({}); }
+			if (result === 'error') { d.reject({}, 'error'); }
+			return d.promise();
+		};
+		calls.restore = function () { $.ajax = orig; };
+		calls.deferred = d;
+		return calls;
+	}
+	function stubNavigate() {
+		var urls = [];
+		var orig = E.navigate;
+		E.navigate = function (u) { urls.push(u); };
+		urls.restore = function () { E.navigate = orig; };
+		return urls;
+	}
+
+	T.test('review marks untouched texts', function () {
+		openEditor();
+		changeAll(['kiz_ailesi', 'erkek_ailesi']);
+		review();
+		T.eq(root().find('.altegena-layer.is-untouched').map(function () { return this.getAttribute('data-layer-id'); }).get(), ['kiz_ailesi', 'erkek_ailesi']);
+		var notice = root().find('.altegena-ed__notice');
+		T.ok(visible(notice), 'notice visible');
+		T.eq(notice.text(), '2 metin hâlâ örnekteki gibi: Kız ailesi, Erkek ailesi. Bilerek bıraktıysan sorun yok.');
+		T.eq(root().find('.altegena-ed__help').text(), 'Düzeltmek istediğin yazıya kartta dokun.');
+		T.ok(root().find('.altegena-ed__pill').text().indexOf('Son kontrol') !== -1, 'pill says Son kontrol');
+		T.eq(rect(root().find('.altegena-ed__progress > i')).width, rect(root().find('.altegena-ed__progress')).width, 'progress full');
+		E.goTo(0);
+		T.eq(root().find('.altegena-layer.is-untouched').length, 0, 'marks only on review');
+	});
+
+	T.test('review shows the whole card', function () {
+		openEditor();
+		review();
+		T.eq(E.view, fitAllView(window.innerWidth < 900 ? 16 : 32));
+		T.eq(root().find('.altegena-layer.is-current').length, 0, 'no current layer');
+	});
+
+	T.test('notice link jumps to step', function () {
+		openEditor();
+		changeAll(['kiz_ailesi', 'erkek_ailesi']);
+		review();
+		var link = root().find('.altegena-ed__notice-link[data-step="6"]');
+		T.eq(link.text(), 'Erkek ailesi');
+		T.ok(link.is('button'), 'link is a button');
+		link.trigger('click');
+		T.eq(E.state.index, 6);
+	});
+
+	T.test('no notice when everything changed', function () {
+		openEditor();
+		changeAll([]);
+		review();
+		T.ok(!visible(root().find('.altegena-ed__notice')), 'notice hidden');
+		T.eq(root().find('.altegena-layer.is-untouched').length, 0);
+	});
+
+	T.test('actions only on review', function () {
+		openEditor();
+		E.goTo(2);
+		T.ok(!visible(root().find('.altegena-ed__cart')), 'no cart on a step');
+		T.ok(!visible(root().find('.altegena-ed__share')), 'no share on a step');
+		review();
+		T.ok(visible(root().find('.altegena-ed__cart')), 'cart on review');
+		T.eq(root().find('.altegena-ed__cart').text(), 'Sepete ekle');
+		T.eq($.trim(root().find('.altegena-ed__share').text()), 'Paylaş');
+		T.eq(root().find('.altegena-ed__share svg').length, 1, 'WhatsApp icon');
+		var cart = rect(root().find('.altegena-ed__cart'));
+		var share = rect(root().find('.altegena-ed__share'));
+		T.ok(share.right <= cart.left + 1, 'share left of cart');
+		T.ok(cart.width > share.width, 'cart is the wide one');
+		if (window.innerWidth < 900) {
+			T.ok(window.innerHeight - cart.bottom < 40, 'phone: actions at the bottom');
+		} else {
+			T.ok(cart.bottom <= rect(list()).top + 1, 'desktop: actions above the list');
+		}
+	});
+
+	T.test('add to cart posts form data and clears progress', function () {
+		var ajax = stubAjax('ok');
+		var nav = stubNavigate();
+		openEditor();
+		type('1 Mayıs 2025');
+		E.next();
+		review();
+		$('.variation_id').val('7');
+		root().find('.altegena-ed__cart').trigger('click');
+		return T.wait(700).then(function () {
+			T.eq(ajax.length, 1, 'one request');
+			T.eq(ajax[0].type, 'POST');
+			T.eq(ajax[0].url, '#product');
+			T.ok(ajax[0].data.indexOf('altegena_custom_data=') !== -1, 'custom data posted');
+			T.ok(ajax[0].data.indexOf('add-to-cart=42') !== -1, 'add-to-cart');
+			T.ok(ajax[0].data.indexOf('variation_id=7') !== -1, 'variation');
+			var posted = JSON.parse(decodeURIComponent(/altegena_custom_data=([^&]*)/.exec(ajax[0].data)[1].replace(/\+/g, ' ')));
+			T.eq(posted.tarih.text, '1 Mayıs 2025');
+			T.eq(localStorage.getItem('altegena_progress_42'), null, 'progress cleared');
+			T.ok(localStorage.getItem('altegena_autosave_42') !== null, 'texts kept');
+			T.eq(root().find('.altegena-ed__cart').text(), 'Eklendi');
+			T.eq(nav, ['#cart']);
+		}).then(function () { ajax.restore(); nav.restore(); }, function (e) { ajax.restore(); nav.restore(); throw e; });
+	});
+
+	T.test('add to cart shows loading state', function () {
+		var ajax = stubAjax('pending');
+		var nav = stubNavigate();
+		try {
+			openEditor();
+			review();
+			$('.variation_id').val('7');
+			root().find('.altegena-ed__cart').trigger('click');
+			T.ok(root().find('.altegena-ed__cart').prop('disabled'), 'disabled while adding');
+			T.eq(root().find('.altegena-ed__cart').text(), 'Ekleniyor…');
+			root().find('.altegena-ed__cart').trigger('click');
+			T.eq(ajax.length, 1, 'no double submit');
+		} finally {
+			ajax.restore();
+			nav.restore();
+		}
+	});
+
+	T.test('add to cart error is inline', function () {
+		var ajax = stubAjax('error');
+		var nav = stubNavigate();
+		openEditor();
+		review();
+		$('.variation_id').val('7');
+		root().find('.altegena-ed__cart').trigger('click');
+		var done = function () { ajax.restore(); nav.restore(); };
+		return T.wait(20).then(function () {
+			var err = root().find('.altegena-ed__error');
+			T.eq(err.attr('role'), 'alert');
+			T.ok(visible(err), 'error visible');
+			T.eq(err.text(), 'Sepete eklenemedi. Bağlantını kontrol edip tekrar dene.');
+			T.ok(!root().find('.altegena-ed__cart').prop('disabled'), 'button enabled');
+			T.eq(root().find('.altegena-ed__cart').text(), 'Sepete ekle');
+			T.eq(nav.length, 0, 'stays on the page');
+		}).then(done, function (e) { done(); throw e; });
+	});
+
+	T.test('missing variation shows inline error', function () {
+		var ajax = stubAjax('ok');
+		try {
+			openEditor();
+			review();
+			$('.variation_id').val('');
+			root().find('.altegena-ed__cart').trigger('click');
+			T.eq(root().find('.altegena-ed__error').text(), 'Önce bir seçenek seç.');
+			T.eq(ajax.length, 0, 'no request');
+		} finally {
+			ajax.restore();
+		}
+	});
+
+	T.test('share button calls share flow', function () {
+		var calls = [];
+		var orig = E.shareHandler;
+		E.shareHandler = function ($btn) { calls.push($btn); };
+		try {
+			openEditor();
+			review();
+			root().find('.altegena-ed__share').trigger('click');
+			T.eq(calls.length, 1);
+			T.ok(calls[0].is('.altegena-ed__share'), 'passes the button');
+		} finally {
+			E.shareHandler = orig;
+		}
+	});
+
+	T.test('share errors are inline, not alerts', function () {
+		var alerts = [];
+		var origAlert = window.alert;
+		window.alert = function (m) { alerts.push(m); };
+		var origLoad = E.loadHtml2canvas;
+		E.loadHtml2canvas = function () { return Promise.reject(new Error('offline')); };
+		openEditor();
+		review();
+		root().find('.altegena-ed__share').trigger('click');
+		return T.wait(50).then(function () {
+			T.eq(alerts, [], 'no alert');
+			T.eq(root().find('.altegena-ed__error').text(), 'Paylaşım aracı yüklenemedi. Sayfayı yenileyip tekrar dene.');
+			T.ok(!root().find('.altegena-ed__share').prop('disabled'), 'share enabled again');
+		}).then(function () { window.alert = origAlert; E.loadHtml2canvas = origLoad; },
+			function (e) { window.alert = origAlert; E.loadHtml2canvas = origLoad; throw e; });
+	});
+
+	T.test('share dialog closes on escape and back before the editor', function () {
+		var png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+		openEditor();
+		review();
+		E.showShareDialog({ url: 'https://ornek.test/davetiye/abc', imageDataUrl: png });
+		var overlay = root().find('.altegena-ed__share-overlay');
+		T.ok(visible(overlay), 'dialog open');
+		T.eq(overlay.find('.altegena-ed__share-dialog').attr('role'), 'dialog');
+		T.ok(overlay.find('.altegena-ed__share-action').length >= 3, 'actions');
+		key('Escape');
+		T.eq(root().find('.altegena-ed__share-overlay').length, 0, 'closed by Escape');
+		T.ok(E.isOpen(), 'editor still open');
+		E.showShareDialog({ url: 'https://ornek.test/davetiye/abc', imageDataUrl: png });
+		fakeHistory.back();
+		return waitFor(function () { return root().find('.altegena-ed__share-overlay').length === 0; }).then(function () {
+			T.ok(E.isOpen(), 'editor open after back');
+		});
+	});
+
+	T.test('capture clone keeps print styles and no texture', function () {
+		openEditor();
+		E.goTo(2);
+		var live = root().find('.altegena-canvas')[0];
+		var c = E.buildCaptureClone();
+		document.body.appendChild(c);
+		try {
+			var liveMesaj = live.querySelector('[data-layer-id="mesaj"]');
+			var cloneMesaj = c.querySelector('[data-layer-id="mesaj"]');
+			T.eq(getComputedStyle(cloneMesaj).lineHeight, getComputedStyle(liveMesaj).lineHeight, 'layer line-height');
+			T.eq(cloneMesaj.offsetHeight, liveMesaj.offsetHeight, 'layer height');
+			T.eq(cloneMesaj.offsetWidth, liveMesaj.offsetWidth, 'layer width');
+			T.eq(getComputedStyle(c).transform, 'none');
+			T.eq(getComputedStyle(c, '::before').content, 'none');
+			T.eq(getComputedStyle(c, '::after').content, 'none');
+			T.eq(getComputedStyle(c).boxShadow, 'none');
+			T.eq(c.querySelectorAll('.is-current, .is-untouched').length, 0);
+			T.eq(c.style.width, '1345px');
+			T.eq(getComputedStyle(c.querySelector('[data-layer-id="tarih"]')).whiteSpace, 'pre');
+			T.ok(c.style.backgroundImage.indexOf('paper.svg') !== -1, 'background kept');
+		} finally {
+			c.remove();
+		}
+	});
+
+	T.test('primary buttons are tall enough', function () {
+		openEditor();
+		T.ok(rect(root().find('.altegena-ed__next')).height >= 44, 'next');
+		review();
+		T.ok(rect(root().find('.altegena-ed__cart')).height >= 46, 'cart');
+		T.ok(rect(root().find('.altegena-ed__share')).height >= 44, 'share');
+	});
 })(jQuery);

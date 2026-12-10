@@ -32,6 +32,7 @@
 	}
 
 	var PREV_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>';
+	var WA_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false"><path d="M17.5 14.4c-.3-.15-1.77-.87-2.04-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51-.17-.01-.37-.01-.57-.01-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.06 2.87 1.21 3.07.15.2 2.09 3.2 5.07 4.49.71.31 1.26.49 1.69.62.71.23 1.36.2 1.87.12.57-.09 1.77-.72 2.02-1.42.25-.7.25-1.29.17-1.42-.07-.13-.27-.2-.57-.35zM12.05 21.5h-.01a9.4 9.4 0 0 1-4.79-1.31l-.34-.2-3.56.93.95-3.47-.22-.36a9.38 9.38 0 0 1-1.44-5.01c0-5.19 4.23-9.41 9.43-9.41 2.52 0 4.88.98 6.66 2.76a9.35 9.35 0 0 1 2.76 6.66c-.01 5.19-4.24 9.41-9.4 9.41zm5.5-14.9A11.02 11.02 0 0 0 12.04.5C5.95.5 1 5.45 1 11.53c0 1.94.51 3.84 1.47 5.51L.91 22.5l5.58-1.46a11.03 11.03 0 0 0 5.55 1.42h.01c6.09 0 11.04-4.95 11.04-11.03a10.98 10.98 0 0 0-3.24-7.83z"/></svg>';
 	var FIELD_SIZING = !!(window.CSS && CSS.supports && CSS.supports('field-sizing', 'content'));
 
 	var CLOSE_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>';
@@ -299,8 +300,11 @@
 			this.$root.find('.altegena-ed__progress > i').css('width', (done * 100) + '%');
 
 			var current = this.isReview() ? null : st.steps[st.index].id;
+			var untouched = this.isReview() ? Steps.untouched(st.steps, this._texts).map(function (s) { return s.id; }) : [];
 			this.$canvas.children('.altegena-layer').each(function () {
-				$(this).toggleClass('is-current', this.getAttribute('data-layer-id') === current);
+				var id = this.getAttribute('data-layer-id');
+				$(this).toggleClass('is-current', id === current)
+					.toggleClass('is-untouched', untouched.indexOf(id) !== -1);
 			});
 
 			this.renderPanel();
@@ -309,13 +313,96 @@
 
 		renderPanel: function () {
 			this.$panel.empty();
-			if (!this.isReview()) {
+			if (this.isReview()) {
+				this.$panel.append(this.buildReview());
+			} else {
 				this.$panel.append(this.buildStep());
 				this.autosize();
 			}
 			if (isDesktop()) {
 				this.$panel.append(this.buildList());
 			}
+		},
+
+		buildReview: function () {
+			var st = this.state;
+			var $review = $('<div class="altegena-ed__review">');
+			var $body = $('<div class="altegena-ed__review-body">');
+			var untouched = Steps.untouched(st.steps, this._texts);
+			var $notice = $('<p class="altegena-ed__notice">');
+			if (untouched.length) {
+				$notice.append(document.createTextNode(untouched.length + ' metin hâlâ örnekteki gibi: '));
+				untouched.forEach(function (step, i) {
+					if (i) {
+						$notice.append(document.createTextNode(', '));
+					}
+					$notice.append($('<button type="button" class="altegena-ed__notice-link">')
+						.attr('data-step', st.steps.indexOf(step)).text(step.label));
+				});
+				$notice.append(document.createTextNode('. Bilerek bıraktıysan sorun yok.'));
+			} else {
+				$notice[0].hidden = true;
+			}
+			$body.append($notice);
+			if (st.steps.length) {
+				$body.append($('<p class="altegena-ed__help">').text('Düzeltmek istediğin yazıya kartta dokun.'));
+			}
+			var $actions = $('<div class="altegena-ed__actions">');
+			var $error = $('<p class="altegena-ed__error" role="alert">');
+			$error[0].hidden = true;
+			$actions.append($error);
+			var $row = $('<div class="altegena-ed__actions-row">');
+			$row.append($('<button type="button" class="altegena-ed__share">').html(WA_ICON)
+				.append($('<span class="altegena-ed__share-label">').text(this.labels.share)));
+			$row.append($('<button type="button" class="altegena-ed__cart">').text(this.labels.add_to_cart));
+			$actions.append($row);
+			$review.append($body, $actions);
+			return $review;
+		},
+
+		showError: function (message) {
+			var $e = this.$root.find('.altegena-ed__error');
+			$e.text(message || '');
+			if ($e[0]) {
+				$e[0].hidden = !message;
+			}
+		},
+
+		addToCart: function ($btn) {
+			var self = this;
+			if ($btn.prop('disabled')) {
+				return;
+			}
+			this.showError('');
+			var $form = this.$form;
+			var variation = $form.find('input[name="variation_id"]');
+			if ($form.find('.variations').length && !(parseInt(variation.val(), 10) > 0)) {
+				this.showError('Önce bir seçenek seç.');
+				return;
+			}
+			var productId = $form.find('input[name="product_id"]').val() ||
+				$form.find('button[name="add-to-cart"]').val() || altegena_config.product_id;
+
+			this.updateHiddenInput();
+			var label = $btn.text();
+			$btn.prop('disabled', true).text('Ekleniyor…');
+
+			$.ajax({
+				url: $form.attr('action') || window.location.href,
+				type: 'POST',
+				data: $form.serialize() + '&add-to-cart=' + encodeURIComponent(productId)
+			}).then(function () {
+				$btn.text('Eklendi');
+				// Texts stay for a later order; the next visit starts at step 1.
+				Steps.clearProgress(self.storage, self.productId);
+				self.state.visited = [];
+				var cart = altegena_config.cart_url ||
+					(window.wc_add_to_cart_params && wc_add_to_cart_params.cart_url) || '/';
+				setTimeout(function () { self.navigate(cart); }, 600);
+			}, function () {
+				$btn.prop('disabled', false).text(label);
+				self.showError('Sepete eklenemedi. Bağlantını kontrol edip tekrar dene.');
+			});
 		},
 
 		/** Steps list: one renderer, placed in the phone sheet or under the desktop step. */
@@ -610,6 +697,10 @@
 			}
 			this._open = false;
 			this.state.sheetOpen = false;
+			if (this.$shareOverlay) {
+				this.$shareOverlay.remove();
+				this.$shareOverlay = null;
+			}
 			this.$sheet[0].hidden = true;
 			this.$scrim[0].hidden = true;
 			this.$root[0].hidden = true;
@@ -655,18 +746,22 @@
 				return;
 			}
 			var st = this.hist().state || {};
-			if (st.altegenaEditor === this._token && st.sheet) {
+			if (st.altegenaEditor !== this._token) {
+				this._historyDepth = 0;
+				this.close({ fromPop: true });
 				return;
 			}
-			if (st.altegenaEditor === this._token) {
-				if (this.state.sheetOpen) {
-					this._historyDepth = 1;
-					this.closeSheet({ fromPop: true });
-				}
+			if (st.sheet || st.share) {
 				return;
 			}
-			this._historyDepth = 0;
-			this.close({ fromPop: true });
+			// Back on the editor's own entry: close whatever overlay is open.
+			this._historyDepth = 1;
+			if (this.$shareOverlay) {
+				this.closeShareDialog({ fromPop: true });
+			}
+			if (this.state.sheetOpen) {
+				this.closeSheet({ fromPop: true });
+			}
 		},
 
 		lockScroll: function (lock) {
@@ -704,7 +799,7 @@
 		},
 
 		focusables: function () {
-			var $scope = this.state.sheetOpen ? this.$sheet : this.$root;
+			var $scope = this.$shareOverlay || (this.state.sheetOpen ? this.$sheet : this.$root);
 			return $scope.find('button, [href], textarea, input, select, [tabindex]:not([tabindex="-1"])')
 				.filter(function () {
 					return !this.disabled && $(this).is(':visible');
@@ -719,7 +814,7 @@
 			var first = f[0];
 			var last = f[f.length - 1];
 			var active = document.activeElement;
-			var inside = (this.state.sheetOpen ? this.$sheet : this.$root)[0].contains(active);
+			var inside = (this.$shareOverlay || (this.state.sheetOpen ? this.$sheet : this.$root))[0].contains(active);
 			if (e.shiftKey && (active === first || !inside)) {
 				e.preventDefault();
 				last.focus();
@@ -737,7 +832,9 @@
 				this.trapTab(e);
 			} else if (e.key === 'Escape' || e.key === 'Esc') {
 				e.preventDefault();
-				if (this.state.sheetOpen) {
+				if (this.$shareOverlay) {
+					this.closeShareDialog();
+				} else if (this.state.sheetOpen) {
 					this.closeSheet();
 				} else {
 					this.close();
@@ -755,6 +852,15 @@
 			});
 			this.$root.on('click' + NS, '.altegena-ed__prev', function () {
 				self.prev();
+			});
+			this.$root.on('click' + NS, '.altegena-ed__notice-link', function () {
+				self.goTo(parseInt(this.getAttribute('data-step'), 10));
+			});
+			this.$root.on('click' + NS, '.altegena-ed__cart', function () {
+				self.addToCart($(this));
+			});
+			this.$root.on('click' + NS, '.altegena-ed__share', function () {
+				self.shareHandler($(this));
 			});
 			this.$root.on('click' + NS, '.altegena-ed__pill', function () {
 				self.openSheet();
@@ -870,6 +976,22 @@
 			return this._h2cPromise;
 		},
 
+		/**
+		 * Un-zoomed copy of the card for html2canvas. Appended outside the editor,
+		 * so the editor-only paper texture and shadow do not apply; editor marks
+		 * (current/untouched outlines) are removed.
+		 */
+		buildCaptureClone: function () {
+			const clone = this.$canvas[0].cloneNode(true);
+			clone.style.transform = 'none';
+			clone.style.margin = '0';
+			clone.style.width = this.config.canvas.width + 'px';
+			clone.style.height = this.config.canvas.height + 'px';
+			clone.style.boxShadow = 'none';
+			$(clone).find('.altegena-layer').removeClass('is-current is-untouched');
+			return clone;
+		},
+
 		// Capture the card at native resolution. The live .altegena-canvas carries a
 		// transform from the zoom, which html2canvas does not honor reliably, so we
 		// capture an un-scaled off-screen clone instead.
@@ -879,12 +1001,7 @@
 			const baseH = this.config.canvas.height;
 
 			return this.waitForFonts().then(() => {
-				const clone = self.$canvas[0].cloneNode(true);
-				clone.style.transform = 'none';
-				clone.style.margin = '0';
-				clone.style.width = baseW + 'px';
-				clone.style.height = baseH + 'px';
-				clone.style.boxShadow = 'none';
+				const clone = self.buildCaptureClone();
 
 				const host = document.createElement('div');
 				host.style.cssText = 'position:fixed;left:-100000px;top:0;width:' + baseW + 'px;height:' + baseH + 'px;overflow:hidden;';
@@ -914,15 +1031,15 @@
 			const self = this;
 			if ($btn.hasClass('altegena-loading')) return;
 
-			const originalText = $btn.text();
-			$btn.addClass('altegena-loading').text('Hazırlanıyor...').prop('disabled', true);
+			const originalHtml = $btn.html();
+			self.showError('');
+			$btn.addClass('altegena-loading').text('Hazırlanıyor…').prop('disabled', true);
 
 			self.updateHiddenInput();
 			const textMap = self.buildTextMap();
 
 			self.loadHtml2canvas().catch(err => {
-				alert('Paylaşım aracı yüklenemedi. Lütfen sayfayı yenileyin.');
-				throw Object.assign(err, { altegenaHandled: true });
+				throw Object.assign(err, { altegenaMessage: 'Paylaşım aracı yüklenemedi. Sayfayı yenileyip tekrar dene.' });
 			}).then(() => self.captureCard()).then(imageDataUrl => {
 				return $.ajax({
 					url: altegena_config.ajax_url,
@@ -946,42 +1063,43 @@
 				});
 			}).catch(err => {
 				console.error('Altegena share error', err);
-				if (!err || !err.altegenaHandled) {
-					alert('Paylaşım oluşturulurken bir hata oluştu. Lütfen tekrar deneyin.');
-				}
+				self.showError((err && err.altegenaMessage) || 'Paylaşım hazırlanamadı. Tekrar dene.');
 			}).then(() => {
-				$btn.removeClass('altegena-loading').text(originalText).prop('disabled', false);
+				$btn.removeClass('altegena-loading').html(originalHtml).prop('disabled', false);
 			});
 		},
 
 		showShareDialog: function (opts) {
+			const self = this;
 			const message = altegena_config.share_message || 'Davetiyemize göz atın:';
 			const waHref = 'https://wa.me/?text=' + encodeURIComponent(message + ' ' + opts.url);
 
-			$('.altegena-share-overlay').remove();
+			if (this.$shareOverlay) {
+				this.closeShareDialog();
+			}
 
 			const $overlay = $(`
-				<div class="altegena-share-overlay">
-					<div class="altegena-share-dialog" role="dialog" aria-label="Paylaş">
-						<button type="button" class="altegena-share-close" aria-label="Kapat">&times;</button>
-						<h3>Davetiyeni Paylaş</h3>
-						<img class="altegena-share-preview" alt="Davetiye">
-						<div class="altegena-share-actions">
-							<a class="altegena-share-action altegena-wa-link" target="_blank" rel="noopener">WhatsApp'ta bağlantı gönder</a>
-							<button type="button" class="altegena-share-action altegena-wa-image">Görseli paylaş</button>
-							<button type="button" class="altegena-share-action altegena-copy-link">Bağlantıyı kopyala</button>
-							<a class="altegena-share-action altegena-download-img" download="davetiye.png">Görseli indir</a>
+				<div class="altegena-ed__share-overlay">
+					<div class="altegena-ed__share-dialog" role="dialog" aria-modal="true" aria-labelledby="altegena-ed-share-title">
+						<button type="button" class="altegena-ed__share-close" aria-label="Kapat">${CLOSE_ICON}</button>
+						<h3 id="altegena-ed-share-title" class="altegena-ed__share-title">Davetiyeni paylaş</h3>
+						<img class="altegena-ed__share-preview" alt="Davetiye">
+						<div class="altegena-ed__share-actions">
+							<a class="altegena-ed__share-action is-wa" target="_blank" rel="noopener">${WA_ICON}<span>WhatsApp'ta bağlantı gönder</span></a>
+							<button type="button" class="altegena-ed__share-action is-image">Görseli paylaş</button>
+							<button type="button" class="altegena-ed__share-action is-copy">Bağlantıyı kopyala</button>
+							<a class="altegena-ed__share-action is-download" download="davetiye.png">Görseli indir</a>
 						</div>
 					</div>
 				</div>
 			`);
 
-			$overlay.find('.altegena-share-preview').attr('src', opts.imageUrl || opts.imageDataUrl);
-			$overlay.find('.altegena-wa-link').attr('href', waHref);
-			$overlay.find('.altegena-download-img').attr('href', opts.imageDataUrl);
+			$overlay.find('.altegena-ed__share-preview').attr('src', opts.imageUrl || opts.imageDataUrl);
+			$overlay.find('.is-wa').attr('href', waHref);
+			$overlay.find('.is-download').attr('href', opts.imageDataUrl);
 
 			// Image share via Web Share API (mobile). Hide when unsupported.
-			const $imgBtn = $overlay.find('.altegena-wa-image');
+			const $imgBtn = $overlay.find('.is-image');
 			let shareFile = null;
 			try {
 				const bstr = atob(opts.imageDataUrl.split(',')[1]);
@@ -1004,10 +1122,10 @@
 			}
 
 			// Copy link
-			$overlay.find('.altegena-copy-link').on('click', function () {
+			$overlay.find('.is-copy').on('click', function () {
 				const $b = $(this);
 				const restore = $b.text();
-				const done = function () { $b.text('Kopyalandı ✓'); setTimeout(() => $b.text(restore), 1500); };
+				const done = function () { $b.text('Kopyalandı'); setTimeout(() => $b.text(restore), 1500); };
 				if (navigator.clipboard && navigator.clipboard.writeText) {
 					navigator.clipboard.writeText(opts.url).then(done).catch(done);
 				} else {
@@ -1018,20 +1136,36 @@
 				}
 			});
 
-			// Close interactions
-			const close = function () {
-				$(document).off('keydown.altegena-share');
-				$overlay.remove();
-			};
-			$overlay.find('.altegena-share-close').on('click', close);
-			$overlay.on('click', function (e) {
-				if (e.target === this) close();
+			$overlay.find('.altegena-ed__share-close').on('click', function () {
+				self.closeShareDialog();
 			});
-			$(document).on('keydown.altegena-share', function (e) {
-				if (e.key === 'Escape') close();
+			$overlay.on('click', function (e) {
+				if (e.target === this) self.closeShareDialog();
 			});
 
-			$('#card-designer').append($overlay);
+			this.$shareOverlay = $overlay;
+			this.$root.append($overlay);
+			this.pushHistory({ altegenaEditor: this._token, share: 1 });
+			$overlay.find('.altegena-ed__share-close').trigger('focus');
+		},
+
+		/** opts.fromPop: the browser already went back. */
+		closeShareDialog: function (opts) {
+			opts = opts || {};
+			if (!this.$shareOverlay) {
+				return;
+			}
+			this.$shareOverlay.remove();
+			this.$shareOverlay = null;
+			if (!opts.fromPop && this._historyDepth > 1) {
+				this._historyDepth--;
+				try {
+					this.hist().back();
+				} catch (e) {
+					// ignore
+				}
+			}
+			this.$root.find('.altegena-ed__share').trigger('focus');
 		},
 
 		/** Wraps location changes so tests can observe them. */
