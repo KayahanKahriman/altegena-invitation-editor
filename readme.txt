@@ -3,7 +3,7 @@ Contributors: kayahan
 Requires at least: 6.0
 Tested up to: 6.7
 Requires PHP: 7.4
-Stable tag: 1.4.9
+Stable tag: 1.5.0
 License: MIT
 License URI: https://opensource.org/licenses/MIT
 
@@ -23,6 +23,19 @@ Updates are delivered from the plugin's GitHub repository — WordPress shows th
 usual "update available" notice when a newer release is tagged.
 
 == Changelog ==
+
+= 1.5.0 =
+* New customer editor, built for phones first: one text per step, the card zooms to the text being edited, and a final review shows the whole card.
+  * Text fields grow with their text, use 16px type (no iOS zoom) and stay above the keyboard.
+  * A steps list (bottom sheet on phones, always open on desktop) jumps to any text; tapping a text on the card does the same.
+  * The review marks texts still identical to the template sample and links to them. "Sepete ekle" and "Paylaş" sit together at the bottom of the review.
+  * The phone back button closes the steps list or share dialog first, then the editor. Errors are shown inline instead of browser alerts.
+  * Progress is remembered per product. The product page button then reads "Düzenlemeye devam et", and after adding to cart the texts stay while the progress resets.
+* The editor and the "Davetiyeni Özelleştir" button are styled entirely by the plugin, including the paper texture formerly in the dm-omni theme. They use new names, so older theme rules no longer apply.
+* New settings: "Ana buton rengi" and "Devam et buton metni". New default labels: "Sepete ekle", "Paylaş", "Davetiyeni düzenle".
+* Fix: autosaved texts on variable products are now stored per product (older autosaves are migrated).
+* Removed: typing directly on the card and the `?mode=admin` drag mode (use the visual editor on the product screen).
+* Cart, order, print PDF and share-page data are unchanged.
 
 = 1.4.9 =
 * Fix: shared images (WhatsApp / share page preview) had no card background when the template stored the background under the other host variant of the site (e.g. bare domain while the site runs on www). The editor now rewrites such URLs to the site's own origin, so the html2canvas capture is same-origin. Stored templates are unchanged; external URLs are left alone.

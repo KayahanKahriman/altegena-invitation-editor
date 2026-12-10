@@ -11,7 +11,7 @@ When an order is paid, the plugin renders two PDFs per invitation item for the p
 The print shop downloads them and handles sizing and bleed itself.
 
 **Author:** Kayahan
-**Version:** 1.4.9
+**Version:** 1.5.0
 **Text Domain:** `altegena-invitation-editor`
 **Constants prefix:** `ALTEGENA_`
 **UI Language:** Turkish (button labels, error messages)
@@ -19,7 +19,7 @@ The print shop downloads them and handles sizing and bleed itself.
 ## Architecture
 
 ### Design Philosophy
-- **No canvas editing** - Uses pure DOM elements (divs with `contenteditable`) positioned absolutely over a background image via CSS. A PNG is rendered client-side (html2canvas) solely for the WhatsApp share feature.
+- **No canvas editing** - Uses pure DOM elements (plain divs) positioned absolutely over a background image via CSS. Customers type in one step field per text layer; the card is a live preview. A PNG is rendered client-side (html2canvas) solely for the WhatsApp share feature.
 - **JSON-driven configuration** - Each invitation product stores its entire design layout as a JSON blob in post meta. The JSON defines the canvas size, background image and text layers with their positions/styles.
 - **Singleton pattern** - Hook-owning PHP classes use `get_instance()` singletons; print engine classes are plain classes.
 - **No build step** - Plain jQuery-based JS, no bundler/transpiler. No composer: the print engine is dependency-free PHP (runs on shared hosting without Chromium/Ghostscript/Imagick).
@@ -35,7 +35,7 @@ Admin creates JSON config --> Saved as `_invitation_json_config` post meta
                                         |
 Customer visits product page --> JS parses JSON --> Renders editor UI
                                         |
-Customer edits text layers --> Data stored in hidden input `#altegena-custom-data`
+Customer edits texts step by step --> Data stored in hidden input `#altegena-custom-data`
                                         |
 Add to cart (AJAX) --> `altegena_custom_data` POST param --> sanitized --> `altegena_design_data` in cart item
                                         |
@@ -82,13 +82,15 @@ altegena-invitation-editor/
 │   └── single-invitation.php         # Theme-independent public share page (/davetiye/{token})
 ├── assets/
 │   ├── js/
-│   │   ├── editor.js                 # Frontend editor logic (Altegena_Editor object)
+│   │   ├── editor.js                 # Customer editor: modal, steps, review, cart, share (Altegena_Editor)
+│   │   ├── editor-steps.js           # Pure step/progress/autosave logic (AltegenaSteps)
+│   │   ├── editor-zoom.js            # Pure zoom maths (AltegenaZoom)
 │   │   ├── admin-editor.js           # Admin visual editor logic (Altegena_AdminEditor object)
 │   │   ├── admin-print.js            # Order screen print box (regenerate, save texts, revert)
 │   │   ├── public-invitation.js      # Read-only renderer for the public share page
 │   │   └── vendor/html2canvas.min.js # Bundled html2canvas 1.4.1 (same-origin, untainted capture)
 │   ├── css/
-│   │   ├── editor.css                # Full-screen modal layout, sidebar, canvas, layers, share dialog
+│   │   ├── editor.css                # Mobile-first editor + trigger button, paper texture, share dialog
 │   │   ├── admin-editor.css          # Admin visual editor styles (three-panel layout, properties)
 │   │   ├── admin-print.css           # Order print box + orders list column
 │   │   ├── public-invitation.css     # Public share page styles
@@ -96,6 +98,8 @@ altegena-invitation-editor/
 │   ├── fonts/                        # 48 .ttf + 2 .otf font files + .htaccess
 │   │   └── print/                    # Offline TrueType conversions of the 2 CFF .otf fonts (+ README with SHA-1s)
 │   └── backgrounds/                  # Invitation background images (referenced by JSON config)
+├── tests/editor/                     # Headless Chrome tests for the customer editor (export-ignored)
+├── docs/                             # Specs, plans, theme hand-off notes (export-ignored)
 ├── readme.txt                        # Update-modal metadata + changelog (plugin-update-checker)
 └── CLAUDE.md                         # This file
 ```
@@ -110,8 +114,8 @@ altegena-invitation-editor/
   - loads `class-print-cli.php` only under WP-CLI.
 - **Constants:** `ALTEGENA_PLUGIN_DIR`, `ALTEGENA_PLUGIN_URL`, `ALTEGENA_PLUGIN_FILE`, `ALTEGENA_VERSION`, `ALTEGENA_SHARE_MAX_CONFIG_BYTES`, `ALTEGENA_SHARE_MAX_IMAGE_BYTES`. Optional (wp-config.php): `ALTEGENA_PRINT_DIR`.
 - **Enqueue logic:** Only loads assets on single product pages (`is_product()`) that have `_invitation_json_config` meta set.
-- **Script dependencies:** `jquery`, `wc-add-to-cart` (editor.js in footer with `defer`). html2canvas is NOT enqueued: `Altegena_Editor.loadHtml2canvas()` loads it from `altegena_config.html2canvas_url` on demand (prefetched on `#open-card-designer` click, awaited in Share) to keep 44 KB off every product page view. `sameOriginUrl()` rewrites a `bg_image` stored under the other host variant (www/bare, http/https) to the current origin at init — html2canvas drops cross-origin images without CORS headers, which left shared PNGs without a background.
-- **Localized data (`altegena_config`):** `raw_config`, `is_admin_mode` (`manage_options` + `?mode=admin`), `ajax_url`, `share_nonce`, `share_action`, `product_id`, `share_message`, `html2canvas_url`.
+- **Script dependencies:** `editor-steps.js` and `editor-zoom.js` (no deps), then `editor.js` (`jquery`, `wc-add-to-cart`, both helpers); all in the footer with `defer`. html2canvas is NOT enqueued: `Altegena_Editor.loadHtml2canvas()` loads it from `altegena_config.html2canvas_url` on demand (prefetched when the editor opens, awaited in Share) to keep 44 KB off every product page view. `sameOriginUrl()` rewrites a `bg_image` stored under the other host variant (www/bare, http/https) to the current origin at init — html2canvas drops cross-origin images without CORS headers, which left shared PNGs without a background.
+- **Localized data (`altegena_config`):** `raw_config`, `ajax_url`, `share_nonce`, `share_action`, `product_id`, `share_message`, `html2canvas_url`, `cart_url`, `labels` (`title`, `customize`, `continue`, `add_to_cart`, `share` from `Altegena_Settings::text()`).
 
 ### `Altegena_Settings` (class-settings.php)
 - **Role:** Settings page (**Settings → Altegena Davetiye**, option `altegena_settings`).
@@ -121,6 +125,7 @@ altegena-invitation-editor/
 - **`line_height()`** - Unitless default line-height for layers without their own `lineHeight`.
   - Source: setting `print_default_line_height`, default 1.55, filter `altegena_default_line_height`.
   - Output as `--altegena-line-height` by `css_vars()`; the print layout uses the same value.
+- **Editor settings:** `button_color` ("Ana buton rengi", default `#1F1B16`; `css_vars()` also prints a readable `--altegena-button-text`, light gold on dark, ink on light) and `label_continue` ("Düzenlemeye devam et", shown on the trigger when the customer has passed at least one step).
 - **Adding a setting:** update `defaults()`, `text_defaults()` (for labels), the key list in `sanitize()`, and `render_page()`. If JS needs it, add it to the relevant `wp_localize_script` call.
 
 ### `Altegena_Design_Config` (class-design-config.php)
@@ -148,7 +153,7 @@ altegena-invitation-editor/
 - **Save validation:** `save_product_data_tab()` requires `canvas` and `layers` and `wp_slash()`es before `update_post_meta()`. Empty values delete the meta.
 
 ### `Altegena_Cart_Handler` (class-cart-handler.php)
-- **Editor trigger button + modal HTML + inline JS:** variation-aware; the modal is moved to `document.body`, z-index max.
+- **Editor markup:** only the trigger `#altegena-open-editor` (disabled until a variation is chosen), the empty editor root `#card-designer.altegena-ed[hidden]` and the hidden `#altegena-custom-data` field inside the variation form. No inline script: editor.js renders the editor and moves the root to `document.body`.
 - **Cart item data:** decodes `altegena_custom_data` (≤256 KB, ≤200 layers). Per layer it keeps only:
   - `label` (sanitize_text_field);
   - `text` (`Altegena_Print_Text::sanitize`, no trimming);
@@ -299,21 +304,34 @@ altegena-invitation-editor/
 
 ## JavaScript: Altegena_Editor (editor.js)
 
-Single IIFE-wrapped object, jQuery-based.
-- **Init:**
-  - parses config, builds sidebar (360px) + preview;
-  - renders layers (hidden layers have no input and aren't editable);
-  - loads the localStorage autosave and binds events.
-- **Canvas scaling:** `ResizeObserver` + CSS `transform: scale()`; the canvas is rendered at config px size.
-- **Layer positioning:**
-  - `left + width/2` % center point with `translateX(-50%)` (+ `rotate(Ndeg)`);
-  - `white-space: pre`, auto width;
-  - line-height from `style.lineHeight`, else the canvas' pinned `line-height: var(--altegena-line-height, 1.55)` (pinned in editor.css, public-invitation.css and admin-editor.css).
-- **Two-way binding:** sidebar textarea → layer; contenteditable layer → textarea via `innerText` (line breaks kept); cart data comes from the textareas.
-- **Admin mode (`?mode=admin`):** draggable layers + "Copy Updated JSON".
-- **Add to cart:** serializes `form.cart`, AJAX POST, redirects to the cart.
-- **WhatsApp share:** waits for fonts, html2canvas capture of an unscaled clone, `altegena_save_share`, share dialog (message from `altegena_config.share_message`).
-- **Autosave:** `localStorage` key `altegena_autosave_{productId}`.
+Mobile-first, one text per step, then a final review. jQuery IIFE exposing `window.Altegena_Editor`.
+- **Steps:** the template's `type: "text"` layers that are not `hidden_on_frontend`, in template order (`AltegenaSteps.buildSteps`). The review is index `steps.length`. Hidden layers show on the card (`.is-fixed`) but are not steps and ignore taps.
+- **Phone (< 900px):** top bar (×, pill "Label n / total ▾" opening the steps list), progress line, card stage, step panel (label, auto-growing textarea, ‹ / "Sonraki: {next label}", "Kontrol et" on the last step).
+  - The stage keeps the card's aspect ratio and shrinks first when the keyboard opens.
+  - The card zooms to the current layer (`AltegenaZoom.fitBox`, rotated bounding box from offset* so transitions cannot skew it).
+- **Desktop (≥ 900px):** title bar; the stage shows the whole card; a 380px right column holds the step and the always-open steps list.
+- **Steps list:** label above value (2-line clamp) with done/current marks plus a "Son kontrol / Kartın tamamı" item. On phones it is a bottom sheet.
+- **Review:**
+  - The whole card is shown. Untouched texts (still equal to `default_text`) get a dashed `--altegena-warn` outline and a notice with links to their steps.
+  - "Paylaş" and "Sepete ekle" are shown only here: at the bottom on phones, above the list on desktop.
+  - Errors appear inline in `.altegena-ed__error` (no `alert()`).
+- **Fields:** CSS `field-sizing: content`, JS fallback (`scrollHeight`), capped at 30% of the visible height; font-size 16px (no iOS zoom).
+- **Viewport and history:**
+  - Root top/height follow `visualViewport` (iOS keyboard).
+  - Opening pushes `{altegenaEditor: <token per opening>}`; the steps sheet and the share dialog push their own entries. Back/Escape close the top overlay first, then the editor.
+  - `popstate` is interpreted from `history.state`, so self-started traversals need no bookkeeping.
+- **Layer positioning:** unchanged and print-identical (see Print engine): `left + width/2` % centre with `translateX(-50%)` (+ `rotate(Ndeg)`), `white-space: pre`, canvas at config px size with `transform: translate() scale()`, line-height pinned on `.altegena-canvas`.
+- **Storage:**
+  - Texts: `altegena_autosave_{product_id}` (same JSON as `#altegena-custom-data`). The pre-1.5.0 key `altegena_autosave_{pathname}` used by variable products is migrated on load.
+  - Visited steps: `altegena_progress_{product_id}` = `{visited: [...]}`. Progress decides where the editor reopens and switches the trigger to `label_continue`.
+  - All storage errors are swallowed.
+- **Add to cart:** `form.cart` serialize + `&add-to-cart=`, POST to the form action (unchanged contract). On success the progress is cleared, texts stay, then redirect to `altegena_config.cart_url`.
+- **Share:**
+  - Unchanged server flow: wait for fonts, then html2canvas capture of `buildCaptureClone()` (unzoomed, outside the editor so no paper texture, editor outlines removed), then `altegena_save_share`, then the share dialog (`altegena-ed__share-*`).
+- **CSS:**
+  - Every editor rule is scoped under `#card-designer` (beats generic theme `button`/`textarea`/`h2` rules by specificity, no `!important`).
+  - `.altegena-canvas` / `.altegena-layer` base rules are unscoped for the capture clone. The paper texture (two SVG pseudo-elements, multiply) applies only inside the editor.
+- **Removed in 1.5.0:** contenteditable layers and the `?mode=admin` drag mode (use the product-screen visual editor).
 
 ## JavaScript: Altegena_AdminEditor (admin-editor.js)
 
@@ -435,13 +453,12 @@ Stored in `_invitation_json_config` post meta:
 
 **Proofs without orders (WP-CLI):** `wp altegena print-proof <product_id> --layout`.
 
-**Frontend admin mode (legacy):** `?mode=admin` on the product page lets you drag layers and "Copy Updated JSON" into the metabox.
 
 ## Key Implementation Details
 
 - **Block theme (FSE) compatibility:** the editor button hooks `woocommerce_single_variation`.
-- **Modal placement:** the modal is moved to `document.body` to escape stacking contexts; the admin bar offset is handled in CSS.
-- **Variation awareness:** the customize button is disabled until a variation is selected.
+- **Modal placement:** the editor root is moved to `document.body` to escape stacking contexts; the admin bar offset is handled in CSS (and in the `visualViewport` sync when the bar is fixed).
+- **Variation awareness:** the customize button is disabled until a variation is selected (`found_variation` / `reset_data`).
 - **Cart page suppression:** design data is hidden on the cart page and shown at checkout (per visibility).
 - **Print vs share:** the share PNG is a raster screen preview. Print PDFs are vector at canvas size; the print shop handles final size and bleed.
 
@@ -451,6 +468,11 @@ Stored in `_invitation_json_config` post meta:
   - no npm/composer dependencies (vendored: html2canvas, plugin-update-checker);
   - PHP 7.4–8.4 compatible: no `match`, nullsafe, named arguments, union types or `str_contains`.
 - **Settings page:** Settings → Altegena Davetiye (Genel, Font denetimi). Per-product design is JSON post meta.
+- **Editor tests:** `bash tests/editor/run.sh` runs `unit.html` (steps/zoom logic) and `ui.html` (the real editor.js/editor.css on a fixture template) in headless Chrome.
+  - Phone 390×844, desktop 1280×800, and phone with `?theme=hostile`: today's dm-omni editor rules plus generic theme element rules, which must not leak in.
+  - `tests/editor/cdp.mjs` drives Chrome over the DevTools protocol (Node ≥ 22, no packages) because `--window-size` cannot emulate widths below 500px.
+  - Tests use a `FakeHistory` (`Altegena_Editor.historyApi`); two "(real history)" tests use the browser's.
+  - `bash tests/editor/shots.sh [state…]` writes screenshots of `trigger`, `step3`, `sheet`, `review` and `share` at five sizes into `$TMPDIR/altegena-shots/`.
 - **Strings:** JS strings are mostly hardcoded Turkish; PHP labels/messages are configurable via settings + `altegena_*` filters. Full `__()` i18n is not done.
 - **wp_slash gotcha (post meta):** `update_post_meta()` unslashes internally, so wrap unslashed JSON with `wp_slash()` or `\n` escapes are lost.
 - **wp_slash gotcha (WC meta):**
@@ -484,8 +506,8 @@ The plugin is theme-agnostic: sensible defaults, settings (**Settings → Altege
 - `altegena_seo_suppress_actions` — `wp_head` callbacks to remove on share pages
 
 ### CSS custom properties
-- **Fed from settings on `:root`:** `--altegena-accent`, `--altegena-accent-dark`, `--altegena-share`, `--altegena-share-dark`, `--altegena-line-height`.
-- **Fallback-only:** `--altegena-danger`, `--altegena-stage-bg`.
+- **Fed from settings on `:root`:** `--altegena-accent`, `--altegena-accent-dark`, `--altegena-share`, `--altegena-share-dark`, `--altegena-button`, `--altegena-button-text`, `--altegena-line-height`.
+- **Fallback-only:** `--altegena-danger`, `--altegena-stage-bg` (share page), `--altegena-warn` (untouched-text marks, `#C2410C`), `--altegena-ed-stage` (editor card stage, `#E9E6E0`), `--altegena-ui-font` (editor UI font, system stack).
 
 ### Personalization visibility
 - `get_item_data()` only adds checkout rows for `customer_and_admin`.
@@ -493,4 +515,4 @@ The plugin is theme-agnostic: sensible defaults, settings (**Settings → Altege
 - Themes should not read the plugin's cart/order keys.
 
 ### dm-omni theme note
-The active `dm-omni` theme integrates via `altegena_seo_suppress_actions` and decorates the modal via stable `altegena-*` classes.
+The active `dm-omni` theme integrates via `altegena_seo_suppress_actions`. The editor and its trigger are styled only by the plugin (since 1.5.0 they use names the theme's old `!important` rules do not match); the theme's dead editor rules are listed for removal in `docs/theme-notes/2026-12-10-dm-omni-editor-handoff.md`.
