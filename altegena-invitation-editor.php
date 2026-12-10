@@ -105,6 +105,8 @@ class Altegena_Invitation_Editor
 		$fonts_ver = filemtime(ALTEGENA_PLUGIN_DIR . 'assets/css/fonts.css');
 		$editor_css_ver = filemtime(ALTEGENA_PLUGIN_DIR . 'assets/css/editor.css');
 		$editor_js_ver = filemtime(ALTEGENA_PLUGIN_DIR . 'assets/js/editor.js');
+		$steps_js_ver = filemtime(ALTEGENA_PLUGIN_DIR . 'assets/js/editor-steps.js');
+		$zoom_js_ver = filemtime(ALTEGENA_PLUGIN_DIR . 'assets/js/editor-zoom.js');
 		$html2canvas_ver = filemtime(ALTEGENA_PLUGIN_DIR . 'assets/js/vendor/html2canvas.min.js');
 
 		// Load custom fonts first
@@ -121,17 +123,27 @@ class Altegena_Invitation_Editor
 		$html2canvas_url = add_query_arg('ver', $html2canvas_ver, ALTEGENA_PLUGIN_URL . 'assets/js/vendor/html2canvas.min.js');
 		// defer: the editor only initializes on DOM ready and is used after a click, so it
 		// does not need to block parsing.
-		wp_enqueue_script('altegena-editor-js', ALTEGENA_PLUGIN_URL . 'assets/js/editor.js', array('jquery', 'wc-add-to-cart'), $editor_js_ver, array('in_footer' => true, 'strategy' => 'defer'));
+		$footer_defer = array('in_footer' => true, 'strategy' => 'defer');
+		wp_enqueue_script('altegena-editor-steps', ALTEGENA_PLUGIN_URL . 'assets/js/editor-steps.js', array(), $steps_js_ver, $footer_defer);
+		wp_enqueue_script('altegena-editor-zoom', ALTEGENA_PLUGIN_URL . 'assets/js/editor-zoom.js', array(), $zoom_js_ver, $footer_defer);
+		wp_enqueue_script('altegena-editor-js', ALTEGENA_PLUGIN_URL . 'assets/js/editor.js', array('jquery', 'wc-add-to-cart', 'altegena-editor-steps', 'altegena-editor-zoom'), $editor_js_ver, $footer_defer);
 
 		wp_localize_script('altegena-editor-js', 'altegena_config', array(
 			'raw_config' => $config,
-			'is_admin_mode' => current_user_can('manage_options') && isset($_GET['mode']) && $_GET['mode'] === 'admin',
 			'ajax_url' => admin_url('admin-ajax.php'),
 			'share_nonce' => wp_create_nonce('altegena_share'),
 			'share_action' => 'altegena_save_share',
 			'product_id' => $post->ID,
 			'share_message' => Altegena_Settings::text('share_message'),
 			'html2canvas_url' => $html2canvas_url,
+			'cart_url' => wc_get_cart_url(),
+			'labels' => array(
+				'title' => Altegena_Settings::text('modal_title'),
+				'customize' => Altegena_Settings::text('label_customize'),
+				'continue' => Altegena_Settings::text('label_continue'),
+				'add_to_cart' => Altegena_Settings::text('label_add_to_cart'),
+				'share' => Altegena_Settings::text('label_share'),
+			),
 		));
 	}
 }

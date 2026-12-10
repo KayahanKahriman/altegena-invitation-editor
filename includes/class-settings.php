@@ -51,7 +51,9 @@ class Altegena_Settings
             'personalization_visibility' => 'admin_only',
             'accent_color'      => '#d4af37',
             'share_color'       => '#25D366',
+            'button_color'      => '#1F1B16',
             'label_customize'   => '',
+            'label_continue'    => '',
             'label_add_to_cart' => '',
             'label_share'       => '',
             'modal_title'       => '',
@@ -67,9 +69,10 @@ class Altegena_Settings
     {
         return array(
             'label_customize'   => 'Davetiyeni Özelleştir',
-            'label_add_to_cart' => 'Sepete Ekle',
-            'label_share'       => "WhatsApp'ta Paylaş",
-            'modal_title'       => 'Tasarımcı',
+            'label_continue'    => 'Düzenlemeye devam et',
+            'label_add_to_cart' => 'Sepete ekle',
+            'label_share'       => 'Paylaş',
+            'modal_title'       => 'Davetiyeni düzenle',
             'share_message'     => 'Davetiyemize göz atın:',
             'og_title'          => 'Davetiyemize Davetlisiniz',
             'og_description'    => 'Özel günümüz için hazırladığımız davetiyeyi görüntüleyin.',
@@ -122,12 +125,15 @@ class Altegena_Settings
     {
         $accent = self::get('accent_color', '#d4af37');
         $share  = self::get('share_color', '#25D366');
+        $button = self::get('button_color', '#1F1B16');
 
         $vars = apply_filters('altegena_colors', array(
             '--altegena-accent'      => $accent,
             '--altegena-accent-dark' => self::darken($accent, 12),
             '--altegena-share'       => $share,
             '--altegena-share-dark'  => self::darken($share, 10),
+            '--altegena-button'      => $button,
+            '--altegena-button-text' => self::contrast_text($button),
         ));
 
         // Not a color, so it is added after the altegena_colors filter.
@@ -155,6 +161,26 @@ class Altegena_Settings
     private static function css_number($value)
     {
         return rtrim(rtrim(sprintf('%.4F', (float) $value), '0'), '.');
+    }
+
+    /** Readable text color on a button background: light gold on dark, ink on light. */
+    private static function contrast_text($hex)
+    {
+        $hex = ltrim((string) $hex, '#');
+        if (strlen($hex) === 3) {
+            $hex = $hex[0] . $hex[0] . $hex[1] . $hex[1] . $hex[2] . $hex[2];
+        }
+        if (strlen($hex) !== 6 || !ctype_xdigit($hex)) {
+            return '#F3E3BE';
+        }
+        $lum = 0;
+        $weights = array(0.2126, 0.7152, 0.0722);
+        for ($i = 0; $i < 3; $i++) {
+            $c = hexdec(substr($hex, $i * 2, 2)) / 255;
+            $c = $c <= 0.03928 ? $c / 12.92 : pow(($c + 0.055) / 1.055, 2.4);
+            $lum += $weights[$i] * $c;
+        }
+        return $lum < 0.5 ? '#F3E3BE' : '#1F1B16';
     }
 
     /** Darken a hex color by an absolute amount (percent of 255). */
@@ -207,12 +233,12 @@ class Altegena_Settings
         $vis = isset($input['personalization_visibility']) ? $input['personalization_visibility'] : $d['personalization_visibility'];
         $out['personalization_visibility'] = in_array($vis, array('admin_only', 'customer_and_admin', 'hidden'), true) ? $vis : 'admin_only';
 
-        foreach (array('accent_color', 'share_color') as $ck) {
+        foreach (array('accent_color', 'share_color', 'button_color') as $ck) {
             $val = isset($input[$ck]) ? sanitize_hex_color($input[$ck]) : '';
             $out[$ck] = $val ? $val : $d[$ck];
         }
 
-        foreach (array('label_customize', 'label_add_to_cart', 'label_share', 'modal_title', 'share_message', 'og_title', 'og_description') as $tk) {
+        foreach (array('label_customize', 'label_continue', 'label_add_to_cart', 'label_share', 'modal_title', 'share_message', 'og_title', 'og_description') as $tk) {
             $out[$tk] = isset($input[$tk]) ? sanitize_text_field($input[$tk]) : '';
         }
 
@@ -289,13 +315,19 @@ class Altegena_Settings
                     <tr>
                         <th scope="row"><label for="altegena-accent">Vurgu rengi</label></th>
                         <td><input type="text" id="altegena-accent" class="altegena-color-field" name="<?php echo esc_attr(self::OPTION); ?>[accent_color]" value="<?php echo esc_attr($o['accent_color']); ?>" data-default-color="#d4af37" />
-                            <p class="description">Sepete Ekle butonu ve editör vurguları (tema kendi stilini uyguluyorsa geçersiz olabilir).</p></td>
+                            <p class="description">Editörde düzenlenen yazının çerçevesi, ilerleme çizgisi ve odak halkaları.</p></td>
                     </tr>
 
                     <tr>
                         <th scope="row"><label for="altegena-share">WhatsApp buton rengi</label></th>
                         <td><input type="text" id="altegena-share" class="altegena-color-field" name="<?php echo esc_attr(self::OPTION); ?>[share_color]" value="<?php echo esc_attr($o['share_color']); ?>" data-default-color="#25D366" />
                             <p class="description">Paylaş butonlarının rengi.</p></td>
+                    </tr>
+
+                    <tr>
+                        <th scope="row"><label for="altegena-button">Ana buton rengi</label></th>
+                        <td><input type="text" id="altegena-button" class="altegena-color-field" name="<?php echo esc_attr(self::OPTION); ?>[button_color]" value="<?php echo esc_attr($o['button_color']); ?>" data-default-color="#1F1B16" />
+                            <p class="description">Ürün sayfasındaki özelleştir butonu ve editördeki "Sonraki" / "Sepete ekle" butonları. Yazı rengi otomatik seçilir.</p></td>
                     </tr>
 
                     <tr>
@@ -306,9 +338,10 @@ class Altegena_Settings
 
                     <?php
                     $text_field('label_customize', 'Özelleştir buton metni', 'Boş bırakılırsa: ' . $td['label_customize']);
-                    $text_field('label_add_to_cart', 'Sepete Ekle metni', 'Boş bırakılırsa: ' . $td['label_add_to_cart']);
+                    $text_field('label_continue', 'Devam et buton metni', 'Müşteri editörde en az bir adımı geçtiyse özelleştir butonunda görünür. Boş bırakılırsa: ' . $td['label_continue']);
+                    $text_field('label_add_to_cart', 'Sepete ekle metni', 'Boş bırakılırsa: ' . $td['label_add_to_cart']);
                     $text_field('label_share', 'Paylaş buton metni', 'Boş bırakılırsa: ' . $td['label_share']);
-                    $text_field('modal_title', 'Modal başlığı', 'Boş bırakılırsa: ' . $td['modal_title']);
+                    $text_field('modal_title', 'Editör başlığı', 'Boş bırakılırsa: ' . $td['modal_title']);
                     $text_field('share_message', 'WhatsApp paylaşım mesajı', 'Boş bırakılırsa: ' . $td['share_message']);
                     $text_field('og_title', 'Paylaşım sayfası OG başlık', 'Boş bırakılırsa: ' . $td['og_title']);
                     $text_field('og_description', 'Paylaşım sayfası OG açıklama', 'Boş bırakılırsa: ' . $td['og_description']);

@@ -50,81 +50,12 @@ class Altegena_Cart_Handler
             return;
         }
 
-        echo '<div class="is-style-add-to-cart-button">';
-        echo '<button type="button" id="open-card-designer" disabled>' . esc_html(Altegena_Settings::text('label_customize')) . '</button>';
-        echo '</div>';
-
-        // Modal Container (Hidden by default)
-        echo '<div id="card-designer" class="altegena-modal" style="display:none;">';
-        echo '<div class="altegena-modal-header">';
-        echo '<h2>' . esc_html(Altegena_Settings::text('modal_title')) . '</h2>';
-        echo '<button type="button" id="altegena-add-to-cart-btn" class="altegena-add-to-cart-btn">' . esc_html(Altegena_Settings::text('label_add_to_cart')) . '</button>';
-        echo '<button type="button" id="altegena-share-btn" class="altegena-share-btn">' . esc_html(Altegena_Settings::text('label_share')) . '</button>';
-        echo '<button type="button" id="close-card-designer" class="altegena-close-btn">&times;</button>';
-        echo '</div>';
-        echo '<div id="altegena-editor-app"></div>';
-        echo '</div>';
-
+        // Trigger, empty editor root (editor.js renders the editor and moves it to <body>)
+        // and the hidden field that carries the texts into the cart POST. The names avoid
+        // the classes/ids older theme CSS targeted with !important.
+        echo '<div class="altegena-open-editor-wrap"><button type="button" id="altegena-open-editor" class="altegena-open-editor" disabled>' . esc_html(Altegena_Settings::text('label_customize')) . '</button></div>';
+        echo '<div id="card-designer" class="altegena-ed" hidden></div>';
         echo '<input type="hidden" name="altegena_custom_data" id="altegena-custom-data" value="">';
-
-        // Inline JS for Modal
-        ?>
-        <script>
-            document.addEventListener('DOMContentLoaded', function () {
-                var modal = document.getElementById('card-designer');
-                var btn = document.getElementById('open-card-designer');
-                var closeBtn = document.getElementById('close-card-designer');
-
-                if (btn && modal) {
-                    // Move modal to body end immediately to fix z-index issues
-                    document.body.appendChild(modal);
-
-                    btn.onclick = function () {
-                        modal.style.display = "flex";
-                        document.body.style.overflow = "hidden"; // Prevent scrolling behind modal
-                    }
-                }
-
-                if (closeBtn && modal) {
-                    closeBtn.onclick = function () {
-                        modal.style.display = "none";
-                        document.body.style.overflow = "auto";
-                    }
-                }
-
-                // Enable button when variation is selected
-                var variationForm = document.querySelector('.variations_form');
-                if (variationForm && btn) {
-                    // Check if product has variations
-                    var hasVariations = document.querySelector('.variations');
-
-                    if (hasVariations) {
-                        // Listen for variation selection
-                        jQuery(variationForm).on('found_variation', function (event, variation) {
-                            // Variation selected - enable button
-                            btn.disabled = false;
-                            btn.style.opacity = '1';
-                            btn.style.cursor = 'pointer';
-                        });
-
-                        jQuery(variationForm).on('reset_data', function () {
-                            // Variation cleared - disable button
-                            btn.disabled = true;
-                            btn.style.opacity = '0.5';
-                            btn.style.cursor = 'not-allowed';
-                        });
-
-                        // Set initial disabled state styling
-                        btn.style.opacity = '0.5';
-                        btn.style.cursor = 'not-allowed';
-                    } else {
-                        // No variations - enable button immediately
-                        btn.disabled = false;
-                    }
-                }
-            });
-        </script>
-        <?php
     }
 
     public function add_cart_item_data($cart_item_data, $product_id, $variation_id)
