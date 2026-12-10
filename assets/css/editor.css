@@ -178,6 +178,10 @@ body.admin-bar #card-designer.altegena-ed {
 	content: none;
 }
 
+#card-designer [hidden] {
+	display: none;
+}
+
 #card-designer :focus-visible {
 	outline: 2px solid var(--ed-accent);
 	outline-offset: 2px;
@@ -306,6 +310,115 @@ body.admin-bar #card-designer.altegena-ed {
 	background: var(--ed-surface);
 }
 
+#card-designer .altegena-ed__stage.is-animating .altegena-canvas {
+	transition: transform .25s ease-out;
+}
+
+/* Current layer: outline in the accent colour (box-shadow keeps the layout untouched). */
+#card-designer .altegena-layer:not(.is-fixed) {
+	cursor: pointer;
+}
+
+#card-designer .altegena-layer.is-current {
+	box-shadow: 0 0 0 4px var(--ed-accent);
+	border-radius: 4px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Step: label, field, prev/next
+ * ------------------------------------------------------------------------- */
+
+#card-designer .altegena-ed__step {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px 16px 0;
+}
+
+#card-designer .altegena-ed__counter {
+	display: none;
+	color: var(--ed-muted);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+}
+
+#card-designer .altegena-ed__label {
+	display: block;
+	font-size: 17px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+#card-designer .altegena-ed__input {
+	display: block;
+	width: 100%;
+	min-height: 46px;
+	max-height: calc(var(--ed-h, 100vh) * .3);
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--ed-field-line);
+	border-radius: 10px;
+	background: #fff;
+	color: var(--ed-ink);
+	font-family: var(--ed-font);
+	font-size: 16px;
+	line-height: 1.5;
+	letter-spacing: normal;
+	text-transform: none;
+	resize: none;
+	overflow-y: auto;
+	field-sizing: content;
+	box-shadow: none;
+	-webkit-appearance: none;
+	appearance: none;
+}
+
+#card-designer .altegena-ed__input:focus {
+	outline: none;
+	border-color: var(--ed-accent);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--ed-accent) 25%, transparent);
+}
+
+#card-designer .altegena-ed__nav {
+	position: sticky;
+	bottom: 0;
+	display: flex;
+	gap: 8px;
+	padding: 2px 0 14px;
+	background: var(--ed-surface);
+}
+
+#card-designer .altegena-ed__prev {
+	flex: none;
+	width: 52px;
+	height: 48px;
+	border: 1px solid var(--ed-field-line);
+	border-radius: 12px;
+	color: var(--ed-ink);
+}
+
+#card-designer .altegena-ed__prev:hover {
+	background: var(--ed-soft);
+}
+
+#card-designer .altegena-ed__next {
+	flex: 1 1 auto;
+	min-height: 48px;
+	padding: 0 16px;
+	border-radius: 12px;
+	background: var(--ed-btn);
+	color: var(--ed-btn-text);
+	font-size: 15px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#card-designer .altegena-ed__next:hover {
+	filter: brightness(1.12);
+}
+
 #card-designer .altegena-ed__live {
 	position: absolute;
 	width: 1px;
@@ -350,6 +463,14 @@ body.admin-bar #card-designer.altegena-ed {
 	#card-designer .altegena-ed__stage {
 		flex: 1 1 auto;
 		min-height: 0;
+	}
+
+	#card-designer .altegena-ed__step {
+		padding: 20px 20px 0;
+	}
+
+	#card-designer .altegena-ed__counter {
+		display: block;
 	}
 
 	#card-designer .altegena-ed__panel {

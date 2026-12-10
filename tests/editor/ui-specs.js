@@ -102,6 +102,7 @@
 
 	T.test('canvas fits stage', function () {
 		openEditor();
+		E.goTo(E.state.steps.length); // review shows the whole card (steps zoom on phones)
 		var stage = rect(root().find('.altegena-ed__stage'));
 		var canvas = rect(root().find('.altegena-canvas'));
 		T.ok(canvas.width > 50, 'canvas has size');
@@ -185,5 +186,198 @@
 		} else {
 			T.ok(visible(root().find('#altegena-ed-title')), 'title visible');
 		}
+	});
+
+	/* ---------------- Task 5: step screen ---------------- */
+
+	function input() { return root().find('#altegena-ed-input'); }
+	function type(value) { input().val(value).trigger('input'); }
+	function fitAllView(pad) {
+		return AltegenaZoom.fitAll(E.stageSize(), { w: 1345, h: 955 }, pad);
+	}
+
+	T.test('typing updates layer, hidden input and autosave', function () {
+		openEditor();
+		E.goTo(2);
+		T.eq(root().find('.altegena-ed__label').text(), 'Salon adı');
+		T.eq(root().find('.altegena-ed__label').attr('for'), 'altegena-ed-input');
+		T.eq(input().val(), 'Kadıköy Evlendirme Dairesi');
+		type('Saray Düğün Salonu');
+		T.eq(layer('salon_adi').text(), 'Saray Düğün Salonu');
+		T.eq(JSON.parse($('#altegena-custom-data').val()).salon_adi.text, 'Saray Düğün Salonu');
+		T.eq(JSON.parse(localStorage.getItem('altegena_autosave_42')).salon_adi.text, 'Saray Düğün Salonu');
+		T.eq(E.texts().salon_adi, 'Saray Düğün Salonu');
+	});
+
+	T.test('autosaved text is restored after reset', function () {
+		openEditor();
+		E.goTo(1);
+		type('Saat 20.30');
+		E.reset(window.ALTEGENA_FIXTURE);
+		T.eq(layer('saat').text(), 'Saat 20.30');
+		openEditor();
+		E.goTo(1);
+		T.eq(input().val(), 'Saat 20.30');
+	});
+
+	T.test('hidden input keeps all layers and shape', function () {
+		var data = JSON.parse($('#altegena-custom-data').val());
+		T.eq(Object.keys(data), ['tarih', 'saat', 'salon_adi', 'salon', 'mesaj', 'davetlisiniz', 'kiz_ailesi', 'erkek_ailesi']);
+		Object.keys(data).forEach(function (k) {
+			T.eq(Object.keys(data[k]), ['label', 'text', 'fontFamily'], k);
+		});
+		T.eq(data.davetlisiniz.text, 'Davetlisiniz');
+		T.eq(data.mesaj.text.split('\n').length, 3);
+	});
+
+	T.test('next marks visited and moves', function () {
+		openEditor();
+		T.eq(root().find('.altegena-ed__next').text(), 'Sonraki: Saat');
+		E.next();
+		T.eq(E.state.index, 1);
+		T.eq(E.state.visited, ['tarih']);
+		T.eq(AltegenaSteps.loadProgress(localStorage, 42), ['tarih']);
+		T.ok(rect(root().find('.altegena-ed__progress > i')).width > 0, 'progress bar grew');
+		T.eq(root().find('.altegena-ed__next').text(), 'Sonraki: Salon adı');
+		root().find('.altegena-ed__next').trigger('click');
+		T.eq(E.state.index, 2);
+		root().find('.altegena-ed__prev').trigger('click');
+		T.eq(E.state.index, 1);
+		T.eq(E.state.visited, ['tarih', 'saat', 'salon_adi']);
+	});
+
+	T.test('prev hidden on first step', function () {
+		openEditor();
+		T.ok(!visible(root().find('.altegena-ed__prev')), 'prev hidden on step 1');
+		E.goTo(1);
+		T.ok(visible(root().find('.altegena-ed__prev')), 'prev visible on step 2');
+		T.eq(root().find('.altegena-ed__prev').attr('aria-label'), 'Önceki');
+		T.ok(rect(root().find('.altegena-ed__prev')).width >= 44, 'prev 44px wide');
+	});
+
+	T.test('last text step says Kontrol et', function () {
+		openEditor();
+		E.goTo(6);
+		T.eq(root().find('.altegena-ed__next').text(), 'Kontrol et');
+		E.next();
+		T.eq(E.state.index, 7);
+	});
+
+	T.test('tapping a layer jumps to its step', function () {
+		openEditor();
+		layer('kiz_ailesi').trigger('click');
+		T.eq(E.state.index, 5);
+		T.ok(layer('kiz_ailesi').hasClass('is-current'), 'current layer outlined');
+		T.eq(root().find('.altegena-layer.is-current').length, 1);
+		layer('davetlisiniz').trigger('click');
+		T.eq(E.state.index, 5, 'fixed layer ignores taps');
+	});
+
+	T.test('open does not focus the field', function () {
+		openEditor();
+		T.ok(!$(document.activeElement).is('#altegena-ed-input'), 'keyboard stays closed');
+	});
+
+	T.test('focus follows to the next field when it had focus', function () {
+		openEditor();
+		input().trigger('focus');
+		E.next();
+		T.ok($(document.activeElement).is('#altegena-ed-input'), 'new field focused');
+		T.eq(input().val(), 'Saat 19.00');
+	});
+
+	T.test('phone zooms to the layer', function () {
+		openEditor();
+		E.goTo(2);
+		T.ok(E.view.scale > fitAllView(16).scale * 1.2, 'zoomed in: ' + E.view.scale);
+		T.ok(inside(rect(layer('salon_adi')), rect(root().find('.altegena-ed__stage'))), 'layer inside stage');
+		E.goTo(5);
+		T.ok(inside(rect(layer('kiz_ailesi')), rect(root().find('.altegena-ed__stage'))), 'rotated layer inside stage');
+	}, { only: 'mobile' });
+
+	T.test('typing re-zooms to the grown layer', function () {
+		openEditor();
+		E.goTo(0);
+		type('Cumartesi, yirmi beş ekim iki bin yirmi dört saat on dokuz');
+		T.ok(inside(rect(layer('tarih')), rect(root().find('.altegena-ed__stage')), 2), 'long layer still framed');
+	}, { only: 'mobile' });
+
+	T.test('desktop does not zoom', function () {
+		openEditor();
+		E.goTo(2);
+		T.eq(E.view, fitAllView(32));
+		T.eq(root().find('.altegena-ed__counter').text(), 'Adım 3 / 7');
+		T.ok(visible(root().find('.altegena-ed__counter')), 'counter visible');
+	}, { only: 'desktop' });
+
+	T.test('textarea grows with text', function () {
+		openEditor();
+		E.goTo(0);
+		type('bir');
+		var el = input()[0];
+		var h1 = el.getBoundingClientRect().height;
+		var lh = parseFloat(getComputedStyle(el).lineHeight);
+		type('bir\niki\nüç');
+		var h3 = el.getBoundingClientRect().height;
+		T.ok(h3 - h1 >= 2 * lh - 1, 'grew by two lines: ' + h1 + ' → ' + h3 + ' (lh ' + lh + ')');
+		T.ok(el.scrollHeight <= el.clientHeight + 1, 'no inner scroll');
+		type('bir');
+		T.ok(Math.abs(el.getBoundingClientRect().height - h1) < 1, 'shrinks back');
+	});
+
+	T.test('textarea grows without field-sizing (JS fallback)', function () {
+		var css = $('<style>#card-designer .altegena-ed__input{field-sizing:fixed}</style>').appendTo('head');
+		E.fieldSizing = false;
+		try {
+			openEditor();
+			E.goTo(0);
+			type('bir');
+			var el = input()[0];
+			var h1 = el.getBoundingClientRect().height;
+			var lh = parseFloat(getComputedStyle(el).lineHeight);
+			type('bir\niki\nüç');
+			var h3 = el.getBoundingClientRect().height;
+			T.ok(h3 - h1 >= 2 * lh - 1, 'grew: ' + h1 + ' → ' + h3);
+			T.ok(el.scrollHeight <= el.clientHeight + 1, 'no inner scroll');
+			E.goTo(1);
+			T.ok(input()[0].getBoundingClientRect().height < h3 - lh, 'new step sized to its own text');
+		} finally {
+			css.remove();
+			delete E.fieldSizing;
+		}
+	});
+
+	T.test('long text caps textarea and keeps nav visible', function () {
+		openEditor();
+		E.goTo(4);
+		var lines = [];
+		for (var i = 0; i < 40; i++) { lines.push('satır ' + i); }
+		type(lines.join('\n'));
+		var el = input()[0];
+		T.ok(el.getBoundingClientRect().height <= 0.34 * window.innerHeight, 'capped: ' + el.getBoundingClientRect().height);
+		T.ok(el.scrollHeight > el.clientHeight, 'scrolls inside');
+		T.ok(rect(root().find('.altegena-ed__next')).bottom <= window.innerHeight, 'next on screen');
+		T.ok(isFinite(E.view.scale) && E.view.scale > 0, 'zoom finite');
+	});
+
+	T.test('input font is at least 16px', function () {
+		openEditor();
+		T.ok(parseFloat(getComputedStyle(input()[0]).fontSize) >= 16, 'font-size');
+		T.ok(rect(root().find('.altegena-ed__next')).height >= 46, 'next 46px tall');
+	});
+
+	T.test('live region announces step', function () {
+		openEditor();
+		E.goTo(2);
+		T.eq(root().find('.altegena-ed__live').text(), 'Adım 3 / 7, Salon adı');
+		T.eq(root().find('.altegena-ed__live').attr('aria-live'), 'polite');
+	});
+
+	T.test('empty text keeps a finite zoom', function () {
+		openEditor();
+		E.goTo(3);
+		type('');
+		T.ok(isFinite(E.view.scale) && isFinite(E.view.tx) && isFinite(E.view.ty), 'finite view');
+		T.eq(layer('salon').text(), '');
 	});
 })(jQuery);

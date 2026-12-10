@@ -30,6 +30,9 @@
 		}
 	}
 
+	var PREV_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>';
+	var FIELD_SIZING = !!(window.CSS && CSS.supports && CSS.supports('field-sizing', 'content'));
+
 	var CLOSE_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>';
 
 	var Altegena_Editor = {
@@ -260,7 +263,7 @@
 		},
 
 		/** Re-render everything that depends on the current step. */
-		renderState: function () {
+		renderState: function (animate) {
 			var st = this.state;
 			var total = st.steps.length;
 			var $pill = this.$root.find('.altegena-ed__pill').empty();
@@ -279,12 +282,81 @@
 			}
 			this.$root.find('.altegena-ed__progress > i').css('width', (done * 100) + '%');
 
+			var current = this.isReview() ? null : st.steps[st.index].id;
+			this.$canvas.children('.altegena-layer').each(function () {
+				$(this).toggleClass('is-current', this.getAttribute('data-layer-id') === current);
+			});
+
 			this.renderPanel();
-			this.applyView(this.computeView());
+			this.applyView(this.computeView(), animate);
 		},
 
 		renderPanel: function () {
 			this.$panel.empty();
+			if (!this.isReview()) {
+				this.$panel.append(this.buildStep());
+				this.autosize();
+			}
+		},
+
+		buildStep: function () {
+			var st = this.state;
+			var step = st.steps[st.index];
+			var $step = $('<div class="altegena-ed__step">');
+			$step.append($('<p class="altegena-ed__counter">').text('Adım ' + (st.index + 1) + ' / ' + st.steps.length));
+			$step.append($('<label class="altegena-ed__label" for="altegena-ed-input">').text(step.label));
+			$step.append($('<textarea>', {
+				id: 'altegena-ed-input',
+				'class': 'altegena-ed__input',
+				rows: 1,
+				enterkeyhint: 'enter',
+				autocomplete: 'off'
+			}).val(this._texts[step.id]));
+			var $nav = $('<div class="altegena-ed__nav">');
+			var $prev = $('<button type="button" class="altegena-ed__prev" aria-label="Önceki">').html(PREV_ICON);
+			$prev[0].hidden = st.index === 0;
+			$nav.append($prev);
+			$nav.append($('<button type="button" class="altegena-ed__next">').text(Steps.nextLabel(st.steps[st.index + 1] || null)));
+			$step.append($nav);
+			return $step;
+		},
+
+		/** Textarea as tall as its text (CSS field-sizing where supported); max-height in CSS. */
+		autosize: function () {
+			// this.fieldSizing overrides detection (tests exercise the fallback).
+			if (this.fieldSizing !== undefined ? this.fieldSizing : FIELD_SIZING) {
+				return;
+			}
+			var el = this.$panel.find('.altegena-ed__input')[0];
+			if (!el) {
+				return;
+			}
+			el.style.height = 'auto';
+			var cs = getComputedStyle(el);
+			var border = parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth);
+			el.style.height = (el.scrollHeight + border) + 'px';
+		},
+
+		onInput: function (el) {
+			var step = this.state.steps[this.state.index];
+			if (!step) {
+				return;
+			}
+			var text = el.value;
+			this._texts[step.id] = text;
+			this.$layer(step.id).text(text);
+			this.updateHiddenInput();
+			Steps.saveAutosave(this.storage, this.productId, this.buildTextMap());
+			this.autosize();
+			this.applyView(this.computeView());
+		},
+
+		announce: function () {
+			var st = this.state;
+			var text = this.isReview()
+				? 'Son kontrol'
+				: 'Adım ' + (st.index + 1) + ' / ' + st.steps.length + ', ' + st.steps[st.index].label;
+			this.$root.find('.altegena-ed__live').text(text);
 		},
 
 		/* ------------------------------------------------------------------
@@ -301,12 +373,46 @@
 				return null;
 			}
 			var canvas = { w: this.config.canvas.width, h: this.config.canvas.height };
-			return Zoom.fitAll(stage, canvas, isDesktop() ? 32 : 16);
+			if (isDesktop() || this.isReview()) {
+				return Zoom.fitAll(stage, canvas, isDesktop() ? 32 : 16);
+			}
+			var box = this.layerBox(this.state.steps[this.state.index].id);
+			return box ? Zoom.fitBox(stage, canvas, box) : Zoom.fitAll(stage, canvas, 16);
 		},
 
-		applyView: function (view) {
+		/**
+		 * Layer bounding box in canvas px, rotation included. Read from offset* (which
+		 * ignore the canvas transform) so a running zoom transition does not skew it.
+		 */
+		layerBox: function (id) {
+			var $l = this.$layer(id);
+			var el = $l[0];
+			if (!el) {
+				return null;
+			}
+			var w = el.offsetWidth;
+			var h = el.offsetHeight;
+			var cx = el.offsetLeft;            // translateX(-50%): offsetLeft is the centre
+			var cy = el.offsetTop + h / 2;
+			var layer = this.layers.filter(function (l) { return String(l.id) === String(id); })[0];
+			var deg = layer && layer.style ? parseFloat(layer.style.rotate) || 0 : 0;
+			var rad = deg * Math.PI / 180;
+			var bw = Math.abs(w * Math.cos(rad)) + Math.abs(h * Math.sin(rad));
+			var bh = Math.abs(w * Math.sin(rad)) + Math.abs(h * Math.cos(rad));
+			return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+		},
+
+		applyView: function (view, animate) {
 			if (!view) {
 				return;
+			}
+			var $stage = this.$stage;
+			if (animate) {
+				$stage.addClass('is-animating');
+				clearTimeout(this._animTimer);
+				this._animTimer = setTimeout(function () { $stage.removeClass('is-animating'); }, 300);
+			} else {
+				$stage.removeClass('is-animating');
 			}
 			this.view = view;
 			this.$canvas.css('transform', 'translate(' + view.tx + 'px, ' + view.ty + 'px) scale(' + view.scale + ')');
@@ -317,9 +423,25 @@
 		 * ---------------------------------------------------------------- */
 
 		goTo: function (index) {
-			var max = this.state.steps.length;
-			this.state.index = Math.max(0, Math.min(max, index));
-			this.renderState();
+			var st = this.state;
+			var target = Math.max(0, Math.min(st.steps.length, index));
+			var hadFocus = $(document.activeElement).is('.altegena-ed__input');
+			if (target !== st.index) {
+				var leaving = st.steps[st.index];
+				if (leaving && st.visited.indexOf(leaving.id) === -1) {
+					st.visited.push(leaving.id);
+					Steps.saveProgress(this.storage, this.productId, st.visited);
+				}
+			}
+			st.index = target;
+			this.renderState(true);
+			this.announce();
+			if (hadFocus) {
+				var input = this.$panel.find('.altegena-ed__input')[0];
+				if (input) {
+					input.focus({ preventScroll: true });
+				}
+			}
 		},
 
 		next: function () {
@@ -382,6 +504,7 @@
 			this.loadHtml2canvas().catch(function () { /* retried on Share */ });
 
 			this.renderState();
+			this.announce();
 			this.$root.find('.altegena-ed__close').trigger('focus');
 		},
 
@@ -462,11 +585,13 @@
 			if (bar && $(document.body).hasClass('admin-bar') && getComputedStyle(bar).position === 'fixed') {
 				offset = bar.offsetHeight;
 			}
+			var height = Math.max(0, vv.height - offset);
 			this.$root.css({
 				top: (vv.offsetTop + offset) + 'px',
-				height: Math.max(0, vv.height - offset) + 'px',
+				height: height + 'px',
 				bottom: 'auto'
 			});
+			this.$root[0].style.setProperty('--ed-h', height + 'px');
 		},
 
 		focusables: function () {
@@ -510,6 +635,25 @@
 			var self = this;
 			this.$root.on('click' + NS, '.altegena-ed__close', function () {
 				self.close();
+			});
+			this.$root.on('click' + NS, '.altegena-ed__next', function () {
+				self.next();
+			});
+			this.$root.on('click' + NS, '.altegena-ed__prev', function () {
+				self.prev();
+			});
+			this.$root.on('input' + NS, '.altegena-ed__input', function () {
+				self.onInput(this);
+			});
+			this.$root.on('click' + NS, '.altegena-layer', function () {
+				if ($(this).hasClass('is-fixed')) {
+					return;
+				}
+				var id = this.getAttribute('data-layer-id');
+				var idx = self.state.steps.map(function (s) { return s.id; }).indexOf(id);
+				if (idx !== -1) {
+					self.goTo(idx);
+				}
 			});
 			$(document).on('keydown' + NS, function (e) {
 				self.onKeydown(e.originalEvent || e);
