@@ -4,3 +4,4 @@
 /.gitattributes export-ignore
 /CLAUDE.md export-ignore
 /.graphifyignore export-ignore
+/docs/ export-ignore
