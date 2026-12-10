@@ -48,15 +48,64 @@
 
 	window.AltegenaTestHelpers = { root: root, layer: layer, openEditor: openEditor, waitFor: waitFor, key: key, rect: rect, visible: visible, inside: inside };
 
-	function editorEntry() { return !!(history.state && history.state.altegenaEditor); }
+	/**
+	 * Deterministic stand-in for window.history: traversals apply in order on a
+	 * timer and fire popstate on window. Headless Chrome runs real traversals on
+	 * real time while test timers run on virtual time, and drops one of two
+	 * back-to-back traversals, so most tests use this. Tests named "(real history)"
+	 * use the browser's own.
+	 */
+	function FakeHistory() {
+		this.entries = [null];
+		this.index = 0;
+		this.alive = true;
+		this.leftPage = false;
+	}
+	FakeHistory.prototype = {
+		get state() { return this.entries[this.index]; },
+		pushState: function (state) {
+			this.entries = this.entries.slice(0, this.index + 1);
+			this.entries.push(state);
+			this.index++;
+		},
+		back: function () { this.go(-1); },
+		go: function (n) {
+			var self = this;
+			setTimeout(function () {
+				if (!self.alive) { return; }
+				var to = self.index + n;
+				if (to < 0) { self.leftPage = true; to = 0; }
+				self.index = Math.min(to, self.entries.length - 1);
+				window.dispatchEvent(new PopStateEvent('popstate', { state: self.state }));
+			}, 0);
+		}
+	};
+	var fakeHistory = null;
+
+	function realHistory(fn) {
+		return function () {
+			E.historyApi = null;
+			return Promise.resolve().then(fn).then(function () {
+				// Leave the browser history clean for the next real-history test.
+				if (!E.isOpen()) { return; }
+				var popped = new Promise(function (r) { window.addEventListener('popstate', r, { once: true }); });
+				E.close();
+				return popped;
+			});
+		};
+	}
 
 	T.beforeEach(function () {
 		if (E.isOpen()) { E.close(); }
+		if (fakeHistory) {
+			T.ok(!fakeHistory.leftPage, 'previous test went back past the product page');
+			fakeHistory.alive = false;
+		}
+		fakeHistory = new FakeHistory();
+		E.historyApi = fakeHistory;
 		try { localStorage.clear(); } catch (e) { /* ignore */ }
 		$('.variation_id').val('');
 		E.reset(window.ALTEGENA_FIXTURE);
-		// Let history steps started by close() land before the next test pushes entries.
-		return waitFor(function () { return !editorEntry(); }, 300).catch(function () { /* stale entry: tolerated */ });
 	});
 
 	/* ---------------- Task 4: shell ---------------- */
@@ -110,13 +159,13 @@
 		T.ok(inside(canvas, stage), 'canvas ' + JSON.stringify(canvas) + ' inside stage ' + JSON.stringify(stage));
 	});
 
-	T.test('escape and back close editor', function () {
+	T.test('escape and back close editor (real history)', realHistory(function () {
 		openEditor();
 		key('Escape');
 		T.ok(!E.isOpen(), 'closed by Escape');
 		T.ok(root()[0].hidden, 'root hidden');
 		T.ok(document.activeElement === trigger()[0], 'focus back on trigger');
-		return T.wait(80).then(function () {
+		return waitFor(function () { return !(history.state && history.state.altegenaEditor); }).then(function () {
 			trigger().trigger('click');
 			T.ok(E.isOpen(), 'reopened');
 			history.back();
@@ -124,7 +173,7 @@
 		}).then(function () {
 			T.ok(document.activeElement === trigger()[0], 'focus back on trigger after back');
 		});
-	});
+	}));
 
 	T.test('tab focus stays in dialog', function () {
 		openEditor();
@@ -436,7 +485,7 @@
 		T.eq(E.state.index, 7);
 	});
 
-	T.test('sheet opens from pill and closes on back', function () {
+	T.test('sheet opens from pill and closes on back (real history)', realHistory(function () {
 		openEditor();
 		root().find('.altegena-ed__pill').trigger('click');
 		T.ok(E.state.sheetOpen, 'sheetOpen');
@@ -447,7 +496,7 @@
 			T.ok(E.isOpen(), 'editor still open');
 			T.ok(!visible(root().find('.altegena-ed__sheet')), 'sheet hidden');
 		});
-	}, { only: 'mobile' });
+	}), { only: 'mobile' });
 
 	T.test('escape closes sheet before editor', function () {
 		openEditor();
@@ -479,9 +528,10 @@
 		E.openSheet();
 		root().find('.altegena-ed__close').trigger('click');
 		T.ok(!E.isOpen(), 'closed');
-		return T.wait(80).then(function () {
+		return T.wait(10).then(function () {
+			T.eq(fakeHistory.index, 0, 'history back on the product page entry');
 			openEditor();
-			history.back();
+			fakeHistory.back();
 			return waitFor(function () { return !E.isOpen(); });
 		}).then(function () {
 			T.ok(!E.isOpen(), 'one back closes the reopened editor');
@@ -499,12 +549,9 @@
 	}, { only: 'desktop' });
 
 	T.test('back onto an entry of an earlier opening closes the editor', function () {
-		history.pushState({ altegenaEditor: -1 }, ''); // left behind by an earlier opening
+		fakeHistory.pushState({ altegenaEditor: -1 }, ''); // left behind by an earlier opening
 		openEditor();
-		history.back();
-		return waitFor(function () { return !E.isOpen(); }).then(function () {
-			history.back(); // drop the stale entry again
-			return T.wait(60);
-		});
+		fakeHistory.back();
+		return waitFor(function () { return !E.isOpen(); });
 	});
 })(jQuery);

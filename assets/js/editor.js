@@ -378,7 +378,7 @@
 			if (!opts.fromPop && this._historyDepth > 1) {
 				this._historyDepth--;
 				try {
-					history.back();
+					this.hist().back();
 				} catch (e) {
 					// ignore
 				}
@@ -618,7 +618,7 @@
 
 			if (!opts.fromPop && this._historyDepth > 0) {
 				try {
-					history.go(-this._historyDepth);
+					this.hist().go(-this._historyDepth);
 				} catch (e) {
 					// ignore
 				}
@@ -631,9 +631,14 @@
 			}
 		},
 
+		/** window.history, or a stand-in (tests). */
+		hist: function () {
+			return this.historyApi || window.history;
+		},
+
 		pushHistory: function (state) {
 			try {
-				history.pushState(state, '');
+				this.hist().pushState(state, '');
 				this._historyDepth++;
 			} catch (e) {
 				// History unavailable (sandboxed): the back button just leaves the page.
@@ -649,7 +654,7 @@
 			if (!this._open) {
 				return;
 			}
-			var st = history.state || {};
+			var st = this.hist().state || {};
 			if (st.altegenaEditor === this._token && st.sheet) {
 				return;
 			}
