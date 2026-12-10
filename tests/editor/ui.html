@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Altegena editor UI tests</title>
+<link rel="stylesheet" href="../../assets/css/fonts.css">
+<link rel="stylesheet" href="../../assets/css/editor.css">
+<script>
+	// ?theme=hostile loads today's dm-omni editor rules + generic theme rules.
+	if (/[?&]theme=hostile/.test(location.search)) {
+		document.write('<link rel="stylesheet" href="fixtures/hostile-theme.css">');
+	}
+</script>
+<style>
+	/* What Altegena_Settings::css_vars() prints on :root. */
+	:root { --altegena-accent: #d4af37; --altegena-accent-dark: #a37e06; --altegena-share: #25D366; --altegena-share-dark: #00b44d; --altegena-button: #1F1B16; --altegena-button-text: #F3E3BE; --altegena-line-height: 1.55; }
+	body { margin: 0; font-family: Georgia, serif; }
+</style>
+<style id="altegena-test-no-motion">*, *::before, *::after { transition: none !important; animation: none !important; }</style>
+</head>
+<body>
+<form class="cart variations_form" action="#product" method="post">
+	<table class="variations"><tr><td>
+		<select name="attribute_pa_boyut"><option value="">Seç</option><option value="a5">A5</option></select>
+	</td></tr></table>
+	<div class="single_variation_wrap">
+		<input type="hidden" name="product_id" value="42">
+		<input type="hidden" name="variation_id" class="variation_id" value="">
+		<div class="altegena-open-editor-wrap"><button type="button" id="altegena-open-editor" class="altegena-open-editor" disabled>Davetiyeni Özelleştir</button></div>
+		<div id="card-designer" class="altegena-ed" hidden></div>
+		<input type="hidden" name="altegena_custom_data" id="altegena-custom-data" value="">
+	</div>
+</form>
+<script src="../../../../../wp-includes/js/jquery/jquery.min.js"></script>
+<script src="fixtures/config.js"></script>
+<script>
+	window.altegena_config = {
+		raw_config: JSON.stringify(window.ALTEGENA_FIXTURE),
+		ajax_url: '#ajax',
+		share_nonce: 'nonce',
+		share_action: 'altegena_save_share',
+		product_id: 42,
+		share_message: 'Davetiyemize göz atın:',
+		html2canvas_url: '../../assets/js/vendor/html2canvas.min.js',
+		cart_url: '#cart',
+		labels: { title: 'Davetiyeni düzenle', customize: 'Davetiyeni Özelleştir', continue: 'Düzenlemeye devam et', add_to_cart: 'Sepete ekle', share: 'Paylaş' }
+	};
+	window.wc_add_to_cart_params = { cart_url: '#cart' };
+</script>
+<script src="../../assets/js/editor-steps.js"></script>
+<script src="../../assets/js/editor-zoom.js"></script>
+<script src="../../assets/js/editor.js"></script>
+<script src="runner.js"></script>
+<script src="ui-specs.js"></script>
+<script>
+	jQuery(function () {
+		setTimeout(function () {
+			if (window.AltegenaShot) {
+				window.AltegenaShot();
+			} else {
+				T.run();
+			}
+		}, 0);
+	});
+</script>
+</body>
+</html>

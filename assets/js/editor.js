@@ -1,677 +1,773 @@
+/**
+ * Altegena customer editor: mobile-first, one text per step, final review.
+ *
+ * PHP prints only the trigger (#altegena-open-editor), the empty root
+ * (#card-designer) and the hidden field (#altegena-custom-data). Everything
+ * inside the root is rendered here and styled by editor.css.
+ *
+ * Pure logic lives in editor-steps.js (AltegenaSteps) and editor-zoom.js
+ * (AltegenaZoom). Layer positioning must stay identical to the print engine
+ * (includes/print/class-print-layout.php): left+width/2 % centre,
+ * translateX(-50%) + rotate, white-space: pre, canvas at config px size.
+ */
 (function ($) {
-    'use strict';
-
-    const Altegena_Editor = {
-        config: null,
-        container: null,
-        sidebar: null,
-        preview: null,
-        is_admin_mode: false,
-
-        init: function () {
-            if (typeof altegena_config === 'undefined' || !altegena_config.raw_config) return;
-
-            try {
-                this.config = JSON.parse(altegena_config.raw_config);
-            } catch (e) {
-                console.error('Altegena: Invalid JSON configuration', e);
-                return;
-            }
-
-            if (this.config.canvas) {
-                this.config.canvas.bg_image = this.sameOriginUrl(this.config.canvas.bg_image);
-            }
-
-            this.is_admin_mode = altegena_config.is_admin_mode;
-            this.container = $('#altegena-editor-app');
-
-            if (this.is_admin_mode) {
-                $('body').addClass('altegena-admin-mode');
-            }
-
-            this.renderLayout();
-            this.renderLayers();
-            this.loadFromLocalStorage();
-            this.bindEvents();
-            this.updateHiddenInput();
-        },
-
-        // Templates may store the background under the other host variant of this site
-        // (www vs bare domain, http vs https). Display works either way, but Share's
-        // html2canvas capture needs a same-origin image: a cross-origin one without CORS
-        // headers is dropped and the shared PNG has no background. Only the host variant
-        // is rewritten; genuinely external URLs are left alone.
-        sameOriginUrl: function (url) {
-            if (!url) return url;
-            try {
-                const u = new URL(url, window.location.href);
-                const bare = function (h) { return h.replace(/^www\./i, '').toLowerCase(); };
-                if (u.origin !== window.location.origin && bare(u.hostname) === bare(window.location.hostname)) {
-                    return window.location.origin + u.pathname + u.search + u.hash;
-                }
-            } catch (e) { /* not a parsable URL: keep as is */ }
-            return url;
-        },
-
-        renderLayout: function () {
-            this.container.html(`
-                <div class="altegena-sidebar"></div>
-                <div class="altegena-preview-area">
-                    <div class="altegena-canvas" style="
-                        background-image: url('${this.config.canvas.bg_image}');
-                    "></div>
-                </div>
-            `);
-
-            this.sidebar = this.container.find('.altegena-sidebar');
-            this.preview = this.container.find('.altegena-canvas');
-            this.previewArea = this.container.find('.altegena-preview-area');
-
-            // Use ResizeObserver to fit canvas when modal becomes visible or resizes
-            const self = this;
-            this._resizeObserver = new ResizeObserver(function () {
-                self.fitCanvas();
-            });
-            this._resizeObserver.observe(this.previewArea[0]);
-        },
-
-        fitCanvas: function () {
-            const areaW = this.previewArea[0].clientWidth;
-            const areaH = this.previewArea[0].clientHeight;
-            if (areaW === 0 || areaH === 0) return; // still hidden
-
-            const pad = window.innerWidth <= 900 ? 20 : 40;
-            const availW = areaW - pad * 2;
-            const availH = areaH - pad * 2;
-            const baseW = this.config.canvas.width;
-            const baseH = this.config.canvas.height;
-            const scale = Math.min(availW / baseW, availH / baseH);
-
-            // Keep canvas at natural size, use CSS transform to scale visually
-            this.preview.css({
-                width: baseW + 'px',
-                height: baseH + 'px',
-                transform: 'scale(' + scale + ')',
-                transformOrigin: 'top left',
-                marginRight: Math.floor(baseW * (scale - 1)) + 'px',
-                marginBottom: Math.floor(baseH * (scale - 1)) + 'px'
-            });
-            this.scaleFactor = scale;
-        },
-
-        renderLayers: function () {
-            this.config.layers.forEach(layer => {
-                if (layer.type === 'text') {
-                    // Convert literal \n to actual newline characters
-                    if (layer.default_text) {
-                        layer.default_text = layer.default_text.replace(/\\n/g, '\n');
-                    }
-                    this.addTextLayer(layer);
-                }
-            });
-        },
-
-        addTextLayer: function (layer) {
-            // Create Sidebar Input (skip for hidden/fixed layers)
-            if (!layer.hidden_on_frontend) {
-                const inputHtml = `
-                    <div class="altegena-input-group" data-layer-id="${layer.id}">
-                        <label>${layer.label}</label>
-                        <textarea class="altegena-layer-input" rows="3">${layer.default_text}</textarea>
-                    </div>
-                `;
-                this.sidebar.append(inputHtml);
-            }
-
-            // Create Preview Layer
-            const style = Object.assign({}, layer.style);
-
-            // Convert left+width to center-point positioning
-            if (style.left && style.width) {
-                const left = parseFloat(style.left);
-                const width = parseFloat(style.width);
-                style.left = (left + width / 2) + '%';
-                delete style.width;
-            }
-
-            let transform = 'translateX(-50%)';
-            if (style.rotate) {
-                transform += ` rotate(${style.rotate}deg)`;
-                delete style.rotate;
-            }
-            style.transform = transform;
-
-            const isEditable = !this.is_admin_mode && !layer.hidden_on_frontend;
-            const elAttrs = {
-                class: 'altegena-layer',
-                id: `altegena-layer-${layer.id}`,
-                contenteditable: isEditable,
-                text: layer.default_text
-            };
-            if (this.is_admin_mode) {
-                elAttrs.tabindex = '0';
-            }
-            const $el = $('<div>', elAttrs).css(style);
-
-            if (this.is_admin_mode) {
-                $el.data('altegena-layer-config', layer);
-                this.makeDraggable($el, layer);
-            }
-
-            this.preview.append($el);
-        },
-
-        bindEvents: function () {
-            const self = this;
-
-            // Warm html2canvas when the editor opens so Share is usually instant.
-            // (The modal itself is opened by the inline script in class-cart-handler.php.)
-            $('#open-card-designer').on('click', function () {
-                self.loadHtml2canvas().catch(function () { /* retried on Share */ });
-            });
-
-            // Sidebar Input -> Preview
-            this.sidebar.on('input', '.altegena-layer-input', function () {
-                const $input = $(this);
-                const layerId = $input.closest('.altegena-input-group').data('layer-id');
-                const text = $input.val();
-                const $layer = $(`#altegena-layer-${layerId}`);
-                $layer.text(text);
-                self.updateHiddenInput();
-            });
-
-
-
-            // Preview -> Sidebar Input
-            this.preview.on('input', '.altegena-layer', function () {
-                const $layer = $(this);
-                const layerId = $layer.attr('id').replace('altegena-layer-', '');
-                // innerText keeps the line breaks the browser inserts on Enter (<br>/<div>); .text() drops them
-                const text = this.innerText;
-                $(`.altegena-input-group[data-layer-id="${layerId}"] .altegena-layer-input`).val(text);
-                self.updateHiddenInput();
-            });
-
-            // Highlight link
-            this.preview.on('focus', '.altegena-layer', function () {
-                const layerId = $(this).attr('id').replace('altegena-layer-', '');
-                $('.altegena-input-group').removeClass('active');
-                $(`.altegena-input-group[data-layer-id="${layerId}"]`).addClass('active')[0].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-            });
-
-            this.sidebar.on('focus', '.altegena-layer-input', function () {
-                const layerId = $(this).closest('.altegena-input-group').data('layer-id');
-                $('.altegena-layer').css('box-shadow', 'none');
-                $(`#altegena-layer-${layerId}`).css('box-shadow', '0 0 0 2px #d4af37');
-            });
-
-            // Admin mode: layer selection and keyboard movement
-            if (this.is_admin_mode) {
-                // Select layer on click
-                this.preview.on('click', '.altegena-layer', function (e) {
-                    e.stopPropagation();
-                    self.selectLayer($(this));
-                });
-
-                // Deselect on canvas background click
-                this.preview.on('click', function (e) {
-                    if ($(e.target).hasClass('altegena-canvas') || $(e.target).hasClass('altegena-preview-area')) {
-                        self.deselectLayer();
-                    }
-                });
-                this.previewArea.on('click', function (e) {
-                    if ($(e.target).is(self.previewArea)) {
-                        self.deselectLayer();
-                    }
-                });
-
-                // Arrow key movement on selected layer
-                $(document).on('keydown', function (e) {
-                    if (!self.selectedLayer) return;
-
-                    const key = e.key;
-                    if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Escape'].includes(key)) return;
-
-                    if (key === 'Escape') {
-                        self.deselectLayer();
-                        return;
-                    }
-
-                    e.preventDefault();
-                    const step = e.shiftKey ? 10 : 1;
-                    const $el = self.selectedLayer;
-                    const layer = $el.data('altegena-layer-config');
-
-                    let left = parseFloat($el.css('left'));
-                    let top = parseFloat($el.css('top'));
-
-                    if (key === 'ArrowLeft') left -= step;
-                    if (key === 'ArrowRight') left += step;
-                    if (key === 'ArrowUp') top -= step;
-                    if (key === 'ArrowDown') top += step;
-
-                    const newLeft = (left / self.preview.width() * 100).toFixed(2) + '%';
-                    const newTop = (top / self.preview.height() * 100).toFixed(2) + '%';
-
-                    $el.css({ left: newLeft, top: newTop });
-                    layer.style.left = newLeft;
-                    layer.style.top = newTop;
-                    self.updateAdminExport();
-                });
-            }
-
-            // Add to Cart Button (using event delegation since modal is moved to body)
-            $(document).on('click', '#altegena-add-to-cart-btn', function () {
-                var $btn = $(this);
-                if ($btn.hasClass('altegena-loading')) return;
-
-                // Update hidden input with latest data
-                self.updateHiddenInput();
-
-                var $form = $('form.cart');
-
-                // Check if variation is selected for variable products
-                var variationId = 0;
-                if ($form.find('.variations').length) {
-                    variationId = $form.find('input[name="variation_id"]').val();
-                    if (!variationId || variationId === '0') {
-                        alert('Lütfen önce bir varyasyon seçin.');
-                        return;
-                    }
-                }
-
-                // Get product ID
-                var productId = $form.find('input[name="product_id"]').val()
-                    || $form.find('button[name="add-to-cart"]').val();
-
-                if (!productId) {
-                    console.error('Altegena: Product ID not found');
-                    return;
-                }
-
-                // Loading state
-                var originalText = $btn.text();
-                $btn.addClass('altegena-loading').text('Ekleniyor...').prop('disabled', true);
-
-                // Build form data for submission
-                var formData = $form.serialize();
-                formData += '&add-to-cart=' + productId;
-
-                // Submit via AJAX using the product page URL (handles both simple & variable)
-                $.ajax({
-                    url: $form.attr('action') || window.location.href,
-                    type: 'POST',
-                    data: formData,
-                    success: function () {
-                        $btn.text('Eklendi ✓');
-                        setTimeout(function () {
-                            window.location.href = wc_add_to_cart_params.cart_url;
-                        }, 600);
-                    },
-                    error: function () {
-                        $btn.removeClass('altegena-loading').text(originalText).prop('disabled', false);
-                        alert('Sepete eklenirken bir hata oluştu.');
-                    }
-                });
-            });
-
-            // Share Button (event delegation since modal is moved to body)
-            $(document).on('click', '#altegena-share-btn', function () {
-                self.shareHandler($(this));
-            });
-        },
-
-
-        selectedLayer: null,
-
-        selectLayer: function ($el) {
-            this.deselectLayer();
-            $el.addClass('is-selected').focus();
-            this.selectedLayer = $el;
-        },
-
-        deselectLayer: function () {
-            if (this.selectedLayer) {
-                this.selectedLayer.removeClass('is-selected');
-                this.selectedLayer = null;
-            }
-        },
-
-        makeDraggable: function ($el, layer) {
-            const self = this;
-            let isDragging = false;
-            let startX, startY, startLeft, startTop;
-
-            $el.on('mousedown', function (e) {
-                self.selectLayer($el);
-                isDragging = true;
-                startX = e.clientX;
-                startY = e.clientY;
-                startLeft = parseFloat($el.css('left'));
-                startTop = parseFloat($el.css('top'));
-
-                $(document).on('mousemove.altegena-drag', function (e) {
-                    if (!isDragging) return;
-
-                    const dx = e.clientX - startX;
-                    const dy = e.clientY - startY;
-
-                    const newLeft = ((startLeft + dx) / self.preview.width() * 100).toFixed(2) + '%';
-                    const newTop = ((startTop + dy) / self.preview.height() * 100).toFixed(2) + '%';
-
-                    $el.css({ left: newLeft, top: newTop });
-
-                    // Update the config object for export
-                    layer.style.left = newLeft;
-                    layer.style.top = newTop;
-                    self.updateAdminExport();
-                });
-
-                $(document).on('mouseup.altegena-drag', function () {
-                    isDragging = false;
-                    $(document).off('.altegena-drag');
-                });
-            });
-        },
-
-        updateHiddenInput: function () {
-            const data = {};
-            this.config.layers.forEach(layer => {
-                const $group = $(`.altegena-input-group[data-layer-id="${layer.id}"]`);
-                const text = $group.find('.altegena-layer-input').val();
-
-                data[layer.id] = {
-                    label: layer.label,
-                    text: text,
-                    fontFamily: layer.style.fontFamily
-                };
-            });
-            const jsonString = JSON.stringify(data);
-            $('#altegena-custom-data').val(jsonString);
-
-            // Autosave to LocalStorage
-            const productId = $('form.cart').find('button[name="add-to-cart"]').val() || window.location.pathname;
-            localStorage.setItem('altegena_autosave_' + productId, jsonString);
-        },
-
-        loadFromLocalStorage: function () {
-            const productId = $('form.cart').find('button[name="add-to-cart"]').val() || window.location.pathname;
-            const saved = localStorage.getItem('altegena_autosave_' + productId);
-            if (saved) {
-                try {
-                    const data = JSON.parse(saved);
-                    Object.keys(data).forEach(layerId => {
-                        const layerData = data[layerId];
-                        const $group = $(`.altegena-input-group[data-layer-id="${layerId}"]`);
-                        const $layer = $(`#altegena-layer-${layerId}`);
-
-                        if (layerData.text !== undefined) {
-                            $group.find('.altegena-layer-input').val(layerData.text);
-                            $layer.text(layerData.text);
-                        }
-                    });
-                } catch (e) {
-                    console.warn('Altegena: Failed to load autosave', e);
-                }
-            }
-        },
-
-        updateAdminExport: function () {
-            if (!this.is_admin_mode) return;
-
-            // Console log the updated JSON for easy copying by admin
-            console.log('UPDATED CONFIG:', JSON.stringify(this.config, null, 2));
-
-            // Optionally, we could add a "Copy JSON" button in the UI
-            if ($('#altegena-admin-copy-json').length === 0) {
-                this.sidebar.prepend('<button id="altegena-admin-copy-json" style="margin-bottom: 10px;">Copy Updated JSON</button>');
-                $('#altegena-admin-copy-json').on('click', (e) => {
-                    e.preventDefault();
-                    const json = JSON.stringify(this.config, null, 2);
-                    navigator.clipboard.writeText(json).then(() => {
-                        alert('JSON copied to clipboard!');
-                    });
-                });
-            }
-        },
-
-        /* ------------------------------------------------------------------
-         * WhatsApp Share
-         * ---------------------------------------------------------------- */
-
-        // Text-only map, same shape as #altegena-custom-data ({id:{label,text,fontFamily}}).
-        // The server merges this into the trusted product template.
-        buildTextMap: function () {
-            const data = {};
-            this.config.layers.forEach(layer => {
-                const $group = $(`.altegena-input-group[data-layer-id="${layer.id}"]`);
-                const text = $group.find('.altegena-layer-input').val();
-                data[layer.id] = {
-                    label: layer.label,
-                    text: text !== undefined ? text : (layer.default_text || ''),
-                    fontFamily: layer.style.fontFamily
-                };
-            });
-            return data;
-        },
-
-        // Wait for the specific custom fonts used by the layers so the PNG does
-        // not capture the swap fallback (fonts.css uses font-display: swap).
-        waitForFonts: function () {
-            if (!document.fonts || !document.fonts.ready) return Promise.resolve();
-
-            const families = [];
-            this.config.layers.forEach(layer => {
-                const fam = layer.style && layer.style.fontFamily;
-                if (fam && families.indexOf(fam) === -1) families.push(fam);
-            });
-
-            return document.fonts.ready.then(() => {
-                const missing = families.filter(f => {
-                    try { return !document.fonts.check("1em '" + f + "'"); }
-                    catch (e) { return false; }
-                });
-                if (!missing.length) return;
-                return Promise.race([
-                    Promise.all(missing.map(f => document.fonts.load("1em '" + f + "'").catch(() => { }))),
-                    new Promise(resolve => setTimeout(resolve, 1500))
-                ]);
-            });
-        },
-
-        // html2canvas is only needed for Share, so it is not enqueued with the page
-        // (44 KB off every product page view). Loaded on demand from altegena_config;
-        // a failed load is not cached, so the next attempt retries.
-        loadHtml2canvas: function () {
-            if (typeof html2canvas !== 'undefined') return Promise.resolve();
-            if (this._h2cPromise) return this._h2cPromise;
-            const self = this;
-            this._h2cPromise = new Promise(function (resolve, reject) {
-                const s = document.createElement('script');
-                s.src = altegena_config.html2canvas_url;
-                s.async = true;
-                s.onload = function () {
-                    if (typeof html2canvas !== 'undefined') return resolve();
-                    self._h2cPromise = null;
-                    reject(new Error('html2canvas missing after load'));
-                };
-                s.onerror = function () {
-                    self._h2cPromise = null;
-                    s.remove();
-                    reject(new Error('html2canvas failed to load'));
-                };
-                document.head.appendChild(s);
-            });
-            return this._h2cPromise;
-        },
-
-        // Capture the card at native resolution. The live .altegena-canvas carries a
-        // transform: scale() from fitCanvas(), which html2canvas does not honor
-        // reliably, so we capture an un-scaled off-screen clone instead.
-        captureCard: function () {
-            const self = this;
-            const baseW = this.config.canvas.width;
-            const baseH = this.config.canvas.height;
-
-            return this.waitForFonts().then(() => {
-                const clone = self.preview[0].cloneNode(true);
-                clone.style.transform = 'none';
-                clone.style.margin = '0';
-                clone.style.width = baseW + 'px';
-                clone.style.height = baseH + 'px';
-                clone.style.boxShadow = 'none';
-
-                const host = document.createElement('div');
-                host.style.cssText = 'position:fixed;left:-100000px;top:0;width:' + baseW + 'px;height:' + baseH + 'px;overflow:hidden;';
-                host.appendChild(clone);
-                document.body.appendChild(host);
-
-                return html2canvas(clone, {
-                    backgroundColor: null,
-                    scale: 1,
-                    width: baseW,
-                    height: baseH,
-                    windowWidth: baseW,
-                    windowHeight: baseH,
-                    useCORS: true,
-                    logging: false
-                }).then(canvas => {
-                    document.body.removeChild(host);
-                    return canvas.toDataURL('image/png');
-                }).catch(err => {
-                    if (host.parentNode) document.body.removeChild(host);
-                    throw err;
-                });
-            });
-        },
-
-        shareHandler: function ($btn) {
-            const self = this;
-            if ($btn.hasClass('altegena-loading')) return;
-
-            const originalText = $btn.text();
-            $btn.addClass('altegena-loading').text('Hazırlanıyor...').prop('disabled', true);
-
-            self.updateHiddenInput();
-            const textMap = self.buildTextMap();
-
-            self.loadHtml2canvas().catch(err => {
-                alert('Paylaşım aracı yüklenemedi. Lütfen sayfayı yenileyin.');
-                throw Object.assign(err, { altegenaHandled: true });
-            }).then(() => self.captureCard()).then(imageDataUrl => {
-                return $.ajax({
-                    url: altegena_config.ajax_url,
-                    type: 'POST',
-                    data: {
-                        action: altegena_config.share_action,
-                        nonce: altegena_config.share_nonce,
-                        product_id: altegena_config.product_id,
-                        custom_data: JSON.stringify(textMap),
-                        image: imageDataUrl
-                    }
-                }).then(res => {
-                    if (!res || !res.success || !res.data || !res.data.url) {
-                        throw new Error('bad response');
-                    }
-                    self.showShareDialog({
-                        url: res.data.url,
-                        imageUrl: res.data.image_url,
-                        imageDataUrl: imageDataUrl
-                    });
-                });
-            }).catch(err => {
-                console.error('Altegena share error', err);
-                if (!err || !err.altegenaHandled) {
-                    alert('Paylaşım oluşturulurken bir hata oluştu. Lütfen tekrar deneyin.');
-                }
-            }).then(() => {
-                $btn.removeClass('altegena-loading').text(originalText).prop('disabled', false);
-            });
-        },
-
-        showShareDialog: function (opts) {
-            const message = altegena_config.share_message || 'Davetiyemize göz atın:';
-            const waHref = 'https://wa.me/?text=' + encodeURIComponent(message + ' ' + opts.url);
-
-            $('.altegena-share-overlay').remove();
-
-            const $overlay = $(`
-                <div class="altegena-share-overlay">
-                    <div class="altegena-share-dialog" role="dialog" aria-label="Paylaş">
-                        <button type="button" class="altegena-share-close" aria-label="Kapat">&times;</button>
-                        <h3>Davetiyeni Paylaş</h3>
-                        <img class="altegena-share-preview" alt="Davetiye">
-                        <div class="altegena-share-actions">
-                            <a class="altegena-share-action altegena-wa-link" target="_blank" rel="noopener">WhatsApp'ta bağlantı gönder</a>
-                            <button type="button" class="altegena-share-action altegena-wa-image">Görseli paylaş</button>
-                            <button type="button" class="altegena-share-action altegena-copy-link">Bağlantıyı kopyala</button>
-                            <a class="altegena-share-action altegena-download-img" download="davetiye.png">Görseli indir</a>
-                        </div>
-                    </div>
-                </div>
-            `);
-
-            $overlay.find('.altegena-share-preview').attr('src', opts.imageUrl || opts.imageDataUrl);
-            $overlay.find('.altegena-wa-link').attr('href', waHref);
-            $overlay.find('.altegena-download-img').attr('href', opts.imageDataUrl);
-
-            // Image share via Web Share API (mobile). Hide when unsupported.
-            const $imgBtn = $overlay.find('.altegena-wa-image');
-            let shareFile = null;
-            try {
-                const bstr = atob(opts.imageDataUrl.split(',')[1]);
-                let n = bstr.length;
-                const u8 = new Uint8Array(n);
-                while (n--) u8[n] = bstr.charCodeAt(n);
-                shareFile = new File([u8], 'davetiye.png', { type: 'image/png' });
-            } catch (e) { shareFile = null; }
-
-            if (shareFile && navigator.canShare && navigator.canShare({ files: [shareFile] })) {
-                $imgBtn.on('click', function () {
-                    navigator.share({
-                        files: [shareFile],
-                        title: 'Davetiye',
-                        text: message + ' ' + opts.url
-                    }).catch(function () { /* cancelled/unsupported */ });
-                });
-            } else {
-                $imgBtn.remove();
-            }
-
-            // Copy link
-            $overlay.find('.altegena-copy-link').on('click', function () {
-                const $b = $(this);
-                const restore = $b.text();
-                const done = function () { $b.text('Kopyalandı ✓'); setTimeout(() => $b.text(restore), 1500); };
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    navigator.clipboard.writeText(opts.url).then(done).catch(done);
-                } else {
-                    const $tmp = $('<input>').val(opts.url).appendTo('body').select();
-                    try { document.execCommand('copy'); } catch (e) { }
-                    $tmp.remove();
-                    done();
-                }
-            });
-
-            // Close interactions
-            const close = function () {
-                $(document).off('keydown.altegena-share');
-                $overlay.remove();
-            };
-            $overlay.find('.altegena-share-close').on('click', close);
-            $overlay.on('click', function (e) {
-                if (e.target === this) close();
-            });
-            $(document).on('keydown.altegena-share', function (e) {
-                if (e.key === 'Escape') close();
-            });
-
-            $('#card-designer').append($overlay);
-        }
-    };
-
-    $(document).ready(function () {
-        Altegena_Editor.init();
-    });
-
+	'use strict';
+
+	var Steps = window.AltegenaSteps;
+	var Zoom = window.AltegenaZoom;
+	var NS = '.altegenaEd';
+	var DESKTOP_QUERY = '(min-width: 900px)';
+
+	function isDesktop() {
+		return !!(window.matchMedia && window.matchMedia(DESKTOP_QUERY).matches);
+	}
+
+	function getStorage() {
+		try {
+			return window.localStorage;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	var CLOSE_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>';
+
+	var Altegena_Editor = {
+		config: null,
+		layers: [],
+		state: { steps: [], index: 0, visited: [], sheetOpen: false },
+		view: { scale: 1, tx: 0, ty: 0 },
+		labels: {},
+		productId: '',
+		storage: null,
+		_texts: {},
+		_open: false,
+		_ignorePop: false,
+		_historyDepth: 0,
+		_savedOverflow: null,
+
+		/* ------------------------------------------------------------------
+		 * Lifecycle
+		 * ---------------------------------------------------------------- */
+
+		init: function () {
+			if (typeof altegena_config === 'undefined' || !altegena_config.raw_config) {
+				return;
+			}
+			var cfg;
+			try {
+				cfg = JSON.parse(altegena_config.raw_config);
+			} catch (e) {
+				console.error('Altegena: Invalid JSON configuration', e);
+				return;
+			}
+			this.setup(cfg);
+		},
+
+		/** Tear down and re-init with another config (tests). */
+		reset: function (config) {
+			this.teardown();
+			this.setup(JSON.parse(JSON.stringify(config)));
+		},
+
+		setup: function (cfg) {
+			if (!cfg || !cfg.canvas || !Array.isArray(cfg.layers)) {
+				return;
+			}
+			this.config = cfg;
+			this.config.canvas.bg_image = this.sameOriginUrl(this.config.canvas.bg_image);
+			this.layers = cfg.layers.filter(function (l) { return l && l.type === 'text'; });
+			this.labels = $.extend({
+				title: 'Davetiyeni düzenle',
+				customize: 'Davetiyeni Özelleştir',
+				continue: 'Düzenlemeye devam et',
+				add_to_cart: 'Sepete ekle',
+				share: 'Paylaş'
+			}, altegena_config.labels || {});
+			this.productId = String(altegena_config.product_id || '');
+			this.storage = getStorage();
+			this.state = { steps: Steps.buildSteps(cfg.layers), index: 0, visited: [], sheetOpen: false };
+			this.view = { scale: 1, tx: 0, ty: 0 };
+
+			this.$root = $('#card-designer');
+			this.$trigger = $('#altegena-open-editor');
+			this.$form = this.$trigger.closest('form');
+			if (!this.$form.length) {
+				this.$form = $('form.cart').first();
+			}
+			if (!this.$root.length) {
+				return;
+			}
+			// Escape stacking contexts of the product page.
+			if (!this.$root.parent().is('body')) {
+				this.$root.appendTo(document.body);
+			}
+
+			this.loadTexts();
+			this.render();
+			this.bindTrigger();
+			this.bindEvents();
+			this.updateHiddenInput();
+		},
+
+		teardown: function () {
+			if (this._open) {
+				this.close({ silent: true });
+			}
+			$(document).off(NS);
+			$(window).off(NS);
+			if (this.$form) {
+				this.$form.off(NS);
+			}
+			if (this.$trigger) {
+				this.$trigger.off(NS);
+			}
+			if (this._vvSync && window.visualViewport) {
+				window.visualViewport.removeEventListener('resize', this._vvSync);
+				window.visualViewport.removeEventListener('scroll', this._vvSync);
+				this._vvSync = null;
+			}
+			if (this._ro) {
+				this._ro.disconnect();
+				this._ro = null;
+			}
+			if (this.$root) {
+				this.$root.off(NS).empty().removeAttr('style');
+			}
+		},
+
+		/* ------------------------------------------------------------------
+		 * Texts, hidden field, autosave
+		 * ---------------------------------------------------------------- */
+
+		loadTexts: function () {
+			var saved = Steps.loadAutosave(this.storage, this.productId, [window.location.pathname]) || {};
+			var texts = {};
+			this.layers.forEach(function (layer) {
+				var def = Steps.templateText(layer);
+				var s = saved[layer.id];
+				texts[layer.id] = (!layer.hidden_on_frontend && s && typeof s.text === 'string') ? s.text : def;
+			});
+			this._texts = texts;
+		},
+
+		/** {layerId: text} for every text layer, hidden ones included. */
+		texts: function () {
+			return $.extend({}, this._texts);
+		},
+
+		/** Same shape as #altegena-custom-data ({id: {label, text, fontFamily}}). */
+		buildTextMap: function () {
+			var self = this;
+			var data = {};
+			this.layers.forEach(function (layer) {
+				data[layer.id] = {
+					label: layer.label,
+					text: self._texts[layer.id] !== undefined ? self._texts[layer.id] : Steps.templateText(layer),
+					fontFamily: layer.style ? layer.style.fontFamily : undefined
+				};
+			});
+			return data;
+		},
+
+		updateHiddenInput: function () {
+			$('#altegena-custom-data').val(JSON.stringify(this.buildTextMap()));
+		},
+
+		/* ------------------------------------------------------------------
+		 * Rendering
+		 * ---------------------------------------------------------------- */
+
+		render: function () {
+			var $root = this.$root;
+			$root.attr({ role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'altegena-ed-title' });
+			$root.html(
+				'<div class="altegena-ed__top">' +
+					'<button type="button" class="altegena-ed__close" aria-label="Kapat">' + CLOSE_ICON + '</button>' +
+					'<h2 id="altegena-ed-title" class="altegena-ed__title"></h2>' +
+					'<button type="button" class="altegena-ed__pill"></button>' +
+					'<span class="altegena-ed__top-end" aria-hidden="true"></span>' +
+				'</div>' +
+				'<div class="altegena-ed__progress" aria-hidden="true"><i></i></div>' +
+				'<div class="altegena-ed__body">' +
+					'<div class="altegena-ed__stage"><div class="altegena-canvas"></div></div>' +
+					'<div class="altegena-ed__panel"></div>' +
+				'</div>' +
+				'<div class="altegena-ed__live" aria-live="polite"></div>'
+			);
+			$root.find('.altegena-ed__title').text(this.labels.title);
+
+			this.$stage = $root.find('.altegena-ed__stage');
+			this.$canvas = $root.find('.altegena-canvas');
+			this.$panel = $root.find('.altegena-ed__panel');
+
+			var canvas = this.config.canvas;
+			this.$canvas.css({ width: canvas.width + 'px', height: canvas.height + 'px' });
+			if (canvas.bg_image) {
+				this.$canvas.css('background-image', 'url("' + String(canvas.bg_image).replace(/"/g, '\\"') + '")');
+			}
+
+			var self = this;
+			this.layers.forEach(function (layer) {
+				self.$canvas.append(self.buildLayer(layer));
+			});
+
+			if (window.ResizeObserver) {
+				this._ro = new ResizeObserver(function () {
+					if (self._open) {
+						self.applyView(self.computeView());
+					}
+				});
+				this._ro.observe(this.$stage[0]);
+			}
+		},
+
+		buildLayer: function (layer) {
+			var style = $.extend({}, layer.style);
+
+			// Convert left+width to center-point positioning
+			if (style.left && style.width) {
+				var left = parseFloat(style.left);
+				var width = parseFloat(style.width);
+				style.left = (left + width / 2) + '%';
+				delete style.width;
+			}
+
+			var transform = 'translateX(-50%)';
+			if (style.rotate) {
+				transform += ' rotate(' + style.rotate + 'deg)';
+				delete style.rotate;
+			}
+			style.transform = transform;
+
+			var $el = $('<div>', {
+				'class': 'altegena-layer' + (layer.hidden_on_frontend ? ' is-fixed' : ''),
+				id: 'altegena-layer-' + layer.id,
+				'data-layer-id': layer.id,
+				text: this._texts[layer.id]
+			}).css(style);
+			return $el;
+		},
+
+		$layer: function (id) {
+			return this.$canvas.children('.altegena-layer').filter(function () {
+				return this.getAttribute('data-layer-id') === String(id);
+			});
+		},
+
+		isReview: function () {
+			return this.state.index >= this.state.steps.length;
+		},
+
+		/** Re-render everything that depends on the current step. */
+		renderState: function () {
+			var st = this.state;
+			var total = st.steps.length;
+			var $pill = this.$root.find('.altegena-ed__pill').empty();
+
+			if (this.isReview()) {
+				$pill.append($('<span class="altegena-ed__pill-label">').text('Son kontrol'));
+			} else {
+				$pill.append($('<span class="altegena-ed__pill-label">').text(st.steps[st.index].label));
+				$pill.append($('<small class="altegena-ed__pill-count">').text((st.index + 1) + ' / ' + total));
+			}
+			$pill.append('<span class="altegena-ed__pill-caret" aria-hidden="true">▾</span>');
+
+			var done = total ? st.steps.filter(function (s) { return st.visited.indexOf(s.id) !== -1; }).length / total : 1;
+			if (this.isReview()) {
+				done = 1;
+			}
+			this.$root.find('.altegena-ed__progress > i').css('width', (done * 100) + '%');
+
+			this.renderPanel();
+			this.applyView(this.computeView());
+		},
+
+		renderPanel: function () {
+			this.$panel.empty();
+		},
+
+		/* ------------------------------------------------------------------
+		 * Canvas view (zoom)
+		 * ---------------------------------------------------------------- */
+
+		stageSize: function () {
+			return { w: this.$stage[0].clientWidth, h: this.$stage[0].clientHeight };
+		},
+
+		computeView: function () {
+			var stage = this.stageSize();
+			if (!stage.w || !stage.h) {
+				return null;
+			}
+			var canvas = { w: this.config.canvas.width, h: this.config.canvas.height };
+			return Zoom.fitAll(stage, canvas, isDesktop() ? 32 : 16);
+		},
+
+		applyView: function (view) {
+			if (!view) {
+				return;
+			}
+			this.view = view;
+			this.$canvas.css('transform', 'translate(' + view.tx + 'px, ' + view.ty + 'px) scale(' + view.scale + ')');
+		},
+
+		/* ------------------------------------------------------------------
+		 * Navigation (filled in by the step screen)
+		 * ---------------------------------------------------------------- */
+
+		goTo: function (index) {
+			var max = this.state.steps.length;
+			this.state.index = Math.max(0, Math.min(max, index));
+			this.renderState();
+		},
+
+		next: function () {
+			this.goTo(this.state.index + 1);
+		},
+
+		prev: function () {
+			this.goTo(this.state.index - 1);
+		},
+
+		/* ------------------------------------------------------------------
+		 * Open / close, trigger, history, viewport
+		 * ---------------------------------------------------------------- */
+
+		isOpen: function () {
+			return this._open;
+		},
+
+		bindTrigger: function () {
+			var self = this;
+			var $t = this.$trigger;
+			if (!$t.length) {
+				return;
+			}
+			var hasVariations = this.$form.find('.variations').length > 0;
+			var chosen = parseInt(this.$form.find('input[name="variation_id"]').val(), 10) > 0;
+			$t.prop('disabled', hasVariations && !chosen);
+			if (hasVariations) {
+				this.$form.on('found_variation' + NS, function () { $t.prop('disabled', false); });
+				this.$form.on('reset_data' + NS, function () { $t.prop('disabled', true); });
+			}
+			$t.on('click' + NS, function (e) {
+				e.preventDefault();
+				self.open();
+			});
+			this.refreshTrigger();
+		},
+
+		refreshTrigger: function () {
+			if (!this.$trigger || !this.$trigger.length) {
+				return;
+			}
+			var progress = Steps.loadProgress(this.storage, this.productId);
+			this.$trigger.text(progress.length ? this.labels.continue : this.labels.customize);
+		},
+
+		open: function () {
+			if (this._open || !this.$root || !this.$root.length) {
+				return;
+			}
+			this._open = true;
+			this.state.visited = Steps.loadProgress(this.storage, this.productId);
+			this.state.index = Steps.startIndex(this.state.steps, this.state.visited);
+			this.state.sheetOpen = false;
+
+			this.$root[0].hidden = false;
+			this.lockScroll(true);
+			this.syncViewport();
+			this.pushHistory({ altegenaEditor: 1 });
+			this.loadHtml2canvas().catch(function () { /* retried on Share */ });
+
+			this.renderState();
+			this.$root.find('.altegena-ed__close').trigger('focus');
+		},
+
+		/**
+		 * Close the editor. opts.fromPop: the browser already went back.
+		 * opts.silent: no focus move (teardown).
+		 */
+		close: function (opts) {
+			opts = opts || {};
+			if (!this._open) {
+				return;
+			}
+			this._open = false;
+			this.state.sheetOpen = false;
+			this.$root[0].hidden = true;
+			this.$root.css({ top: '', height: '', bottom: '' });
+			this.lockScroll(false);
+
+			if (!opts.fromPop && this._historyDepth > 0) {
+				this._ignorePop = true;
+				try {
+					history.go(-this._historyDepth);
+				} catch (e) {
+					this._ignorePop = false;
+				}
+			}
+			this._historyDepth = 0;
+
+			this.refreshTrigger();
+			if (!opts.silent && this.$trigger && this.$trigger.length) {
+				this.$trigger.trigger('focus');
+			}
+		},
+
+		pushHistory: function (state) {
+			try {
+				history.pushState(state, '');
+				this._historyDepth++;
+			} catch (e) {
+				// History unavailable (sandboxed): the back button just leaves the page.
+			}
+		},
+
+		onPopState: function () {
+			if (this._ignorePop) {
+				this._ignorePop = false;
+				return;
+			}
+			if (!this._open) {
+				return;
+			}
+			this._historyDepth = Math.max(0, this._historyDepth - 1);
+			this.close({ fromPop: true });
+		},
+
+		lockScroll: function (lock) {
+			var html = document.documentElement;
+			var body = document.body;
+			if (lock) {
+				this._savedOverflow = { html: html.style.overflow, body: body.style.overflow };
+				html.style.overflow = 'hidden';
+				body.style.overflow = 'hidden';
+			} else if (this._savedOverflow) {
+				html.style.overflow = this._savedOverflow.html;
+				body.style.overflow = this._savedOverflow.body;
+				this._savedOverflow = null;
+			}
+		},
+
+		/** Fit the root to the visual viewport (the iOS keyboard does not shrink the layout viewport). */
+		syncViewport: function () {
+			var vv = window.visualViewport;
+			if (!this._open || !vv) {
+				return;
+			}
+			var offset = 0;
+			var bar = document.getElementById('wpadminbar');
+			if (bar && $(document.body).hasClass('admin-bar') && getComputedStyle(bar).position === 'fixed') {
+				offset = bar.offsetHeight;
+			}
+			this.$root.css({
+				top: (vv.offsetTop + offset) + 'px',
+				height: Math.max(0, vv.height - offset) + 'px',
+				bottom: 'auto'
+			});
+		},
+
+		focusables: function () {
+			return this.$root.find('button, [href], textarea, input, select, [tabindex]:not([tabindex="-1"])')
+				.filter(function () {
+					return !this.disabled && $(this).is(':visible');
+				}).toArray();
+		},
+
+		trapTab: function (e) {
+			var f = this.focusables();
+			if (!f.length) {
+				return;
+			}
+			var first = f[0];
+			var last = f[f.length - 1];
+			var active = document.activeElement;
+			var inside = this.$root[0].contains(active);
+			if (e.shiftKey && (active === first || !inside)) {
+				e.preventDefault();
+				last.focus();
+			} else if (!e.shiftKey && (active === last || !inside)) {
+				e.preventDefault();
+				first.focus();
+			}
+		},
+
+		onKeydown: function (e) {
+			if (!this._open) {
+				return;
+			}
+			if (e.key === 'Tab') {
+				this.trapTab(e);
+			} else if (e.key === 'Escape' || e.key === 'Esc') {
+				e.preventDefault();
+				this.close();
+			}
+		},
+
+		bindEvents: function () {
+			var self = this;
+			this.$root.on('click' + NS, '.altegena-ed__close', function () {
+				self.close();
+			});
+			$(document).on('keydown' + NS, function (e) {
+				self.onKeydown(e.originalEvent || e);
+			});
+			$(window).on('popstate' + NS, function () {
+				self.onPopState();
+			});
+			if (window.visualViewport) {
+				this._vvSync = function () { self.syncViewport(); };
+				window.visualViewport.addEventListener('resize', this._vvSync);
+				window.visualViewport.addEventListener('scroll', this._vvSync);
+			}
+		},
+
+		/* ------------------------------------------------------------------
+		 * Share (PNG capture + public page)
+		 * ---------------------------------------------------------------- */
+
+		// Templates may store the background under the other host variant of this site
+		// (www vs bare domain, http vs https). Display works either way, but Share's
+		// html2canvas capture needs a same-origin image: a cross-origin one without CORS
+		// headers is dropped and the shared PNG has no background. Only the host variant
+		// is rewritten; genuinely external URLs are left alone.
+		sameOriginUrl: function (url) {
+			if (!url) return url;
+			try {
+				const u = new URL(url, window.location.href);
+				const bare = function (h) { return h.replace(/^www\./i, '').toLowerCase(); };
+				if (u.origin !== window.location.origin && bare(u.hostname) === bare(window.location.hostname)) {
+					return window.location.origin + u.pathname + u.search + u.hash;
+				}
+			} catch (e) { /* not a parsable URL: keep as is */ }
+			return url;
+		},
+
+		// Wait for the specific custom fonts used by the layers so the PNG does
+		// not capture the swap fallback (fonts.css uses font-display: swap).
+		waitForFonts: function () {
+			if (!document.fonts || !document.fonts.ready) return Promise.resolve();
+
+			const families = [];
+			this.config.layers.forEach(layer => {
+				const fam = layer.style && layer.style.fontFamily;
+				if (fam && families.indexOf(fam) === -1) families.push(fam);
+			});
+
+			return document.fonts.ready.then(() => {
+				const missing = families.filter(f => {
+					try { return !document.fonts.check("1em '" + f + "'"); }
+					catch (e) { return false; }
+				});
+				if (!missing.length) return;
+				return Promise.race([
+					Promise.all(missing.map(f => document.fonts.load("1em '" + f + "'").catch(() => { }))),
+					new Promise(resolve => setTimeout(resolve, 1500))
+				]);
+			});
+		},
+
+		// html2canvas is only needed for Share, so it is not enqueued with the page
+		// (44 KB off every product page view). Loaded on demand from altegena_config;
+		// a failed load is not cached, so the next attempt retries.
+		loadHtml2canvas: function () {
+			if (typeof html2canvas !== 'undefined') return Promise.resolve();
+			if (this._h2cPromise) return this._h2cPromise;
+			const self = this;
+			this._h2cPromise = new Promise(function (resolve, reject) {
+				const s = document.createElement('script');
+				s.src = altegena_config.html2canvas_url;
+				s.async = true;
+				s.onload = function () {
+					if (typeof html2canvas !== 'undefined') return resolve();
+					self._h2cPromise = null;
+					reject(new Error('html2canvas missing after load'));
+				};
+				s.onerror = function () {
+					self._h2cPromise = null;
+					s.remove();
+					reject(new Error('html2canvas failed to load'));
+				};
+				document.head.appendChild(s);
+			});
+			return this._h2cPromise;
+		},
+
+		// Capture the card at native resolution. The live .altegena-canvas carries a
+		// transform from the zoom, which html2canvas does not honor reliably, so we
+		// capture an un-scaled off-screen clone instead.
+		captureCard: function () {
+			const self = this;
+			const baseW = this.config.canvas.width;
+			const baseH = this.config.canvas.height;
+
+			return this.waitForFonts().then(() => {
+				const clone = self.$canvas[0].cloneNode(true);
+				clone.style.transform = 'none';
+				clone.style.margin = '0';
+				clone.style.width = baseW + 'px';
+				clone.style.height = baseH + 'px';
+				clone.style.boxShadow = 'none';
+
+				const host = document.createElement('div');
+				host.style.cssText = 'position:fixed;left:-100000px;top:0;width:' + baseW + 'px;height:' + baseH + 'px;overflow:hidden;';
+				host.appendChild(clone);
+				document.body.appendChild(host);
+
+				return html2canvas(clone, {
+					backgroundColor: null,
+					scale: 1,
+					width: baseW,
+					height: baseH,
+					windowWidth: baseW,
+					windowHeight: baseH,
+					useCORS: true,
+					logging: false
+				}).then(canvas => {
+					document.body.removeChild(host);
+					return canvas.toDataURL('image/png');
+				}).catch(err => {
+					if (host.parentNode) document.body.removeChild(host);
+					throw err;
+				});
+			});
+		},
+
+		shareHandler: function ($btn) {
+			const self = this;
+			if ($btn.hasClass('altegena-loading')) return;
+
+			const originalText = $btn.text();
+			$btn.addClass('altegena-loading').text('Hazırlanıyor...').prop('disabled', true);
+
+			self.updateHiddenInput();
+			const textMap = self.buildTextMap();
+
+			self.loadHtml2canvas().catch(err => {
+				alert('Paylaşım aracı yüklenemedi. Lütfen sayfayı yenileyin.');
+				throw Object.assign(err, { altegenaHandled: true });
+			}).then(() => self.captureCard()).then(imageDataUrl => {
+				return $.ajax({
+					url: altegena_config.ajax_url,
+					type: 'POST',
+					data: {
+						action: altegena_config.share_action,
+						nonce: altegena_config.share_nonce,
+						product_id: altegena_config.product_id,
+						custom_data: JSON.stringify(textMap),
+						image: imageDataUrl
+					}
+				}).then(res => {
+					if (!res || !res.success || !res.data || !res.data.url) {
+						throw new Error('bad response');
+					}
+					self.showShareDialog({
+						url: res.data.url,
+						imageUrl: res.data.image_url,
+						imageDataUrl: imageDataUrl
+					});
+				});
+			}).catch(err => {
+				console.error('Altegena share error', err);
+				if (!err || !err.altegenaHandled) {
+					alert('Paylaşım oluşturulurken bir hata oluştu. Lütfen tekrar deneyin.');
+				}
+			}).then(() => {
+				$btn.removeClass('altegena-loading').text(originalText).prop('disabled', false);
+			});
+		},
+
+		showShareDialog: function (opts) {
+			const message = altegena_config.share_message || 'Davetiyemize göz atın:';
+			const waHref = 'https://wa.me/?text=' + encodeURIComponent(message + ' ' + opts.url);
+
+			$('.altegena-share-overlay').remove();
+
+			const $overlay = $(`
+				<div class="altegena-share-overlay">
+					<div class="altegena-share-dialog" role="dialog" aria-label="Paylaş">
+						<button type="button" class="altegena-share-close" aria-label="Kapat">&times;</button>
+						<h3>Davetiyeni Paylaş</h3>
+						<img class="altegena-share-preview" alt="Davetiye">
+						<div class="altegena-share-actions">
+							<a class="altegena-share-action altegena-wa-link" target="_blank" rel="noopener">WhatsApp'ta bağlantı gönder</a>
+							<button type="button" class="altegena-share-action altegena-wa-image">Görseli paylaş</button>
+							<button type="button" class="altegena-share-action altegena-copy-link">Bağlantıyı kopyala</button>
+							<a class="altegena-share-action altegena-download-img" download="davetiye.png">Görseli indir</a>
+						</div>
+					</div>
+				</div>
+			`);
+
+			$overlay.find('.altegena-share-preview').attr('src', opts.imageUrl || opts.imageDataUrl);
+			$overlay.find('.altegena-wa-link').attr('href', waHref);
+			$overlay.find('.altegena-download-img').attr('href', opts.imageDataUrl);
+
+			// Image share via Web Share API (mobile). Hide when unsupported.
+			const $imgBtn = $overlay.find('.altegena-wa-image');
+			let shareFile = null;
+			try {
+				const bstr = atob(opts.imageDataUrl.split(',')[1]);
+				let n = bstr.length;
+				const u8 = new Uint8Array(n);
+				while (n--) u8[n] = bstr.charCodeAt(n);
+				shareFile = new File([u8], 'davetiye.png', { type: 'image/png' });
+			} catch (e) { shareFile = null; }
+
+			if (shareFile && navigator.canShare && navigator.canShare({ files: [shareFile] })) {
+				$imgBtn.on('click', function () {
+					navigator.share({
+						files: [shareFile],
+						title: 'Davetiye',
+						text: message + ' ' + opts.url
+					}).catch(function () { /* cancelled/unsupported */ });
+				});
+			} else {
+				$imgBtn.remove();
+			}
+
+			// Copy link
+			$overlay.find('.altegena-copy-link').on('click', function () {
+				const $b = $(this);
+				const restore = $b.text();
+				const done = function () { $b.text('Kopyalandı ✓'); setTimeout(() => $b.text(restore), 1500); };
+				if (navigator.clipboard && navigator.clipboard.writeText) {
+					navigator.clipboard.writeText(opts.url).then(done).catch(done);
+				} else {
+					const $tmp = $('<input>').val(opts.url).appendTo('body').select();
+					try { document.execCommand('copy'); } catch (e) { }
+					$tmp.remove();
+					done();
+				}
+			});
+
+			// Close interactions
+			const close = function () {
+				$(document).off('keydown.altegena-share');
+				$overlay.remove();
+			};
+			$overlay.find('.altegena-share-close').on('click', close);
+			$overlay.on('click', function (e) {
+				if (e.target === this) close();
+			});
+			$(document).on('keydown.altegena-share', function (e) {
+				if (e.key === 'Escape') close();
+			});
+
+			$('#card-designer').append($overlay);
+		},
+
+		/** Wraps location changes so tests can observe them. */
+		navigate: function (url) {
+			window.location.href = url;
+		}
+	};
+
+	window.Altegena_Editor = Altegena_Editor;
+
+	$(function () {
+		Altegena_Editor.init();
+	});
 })(jQuery);
