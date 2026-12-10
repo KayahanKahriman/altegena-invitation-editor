@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the editor test pages in headless Chrome (via cdp.mjs, Node >= 22) and prints their results.
+# Runs the editor test pages in headless Chrome (via cdp.mjs, Node >= 22) and the PHP checks in tests/php/.
 # Usage: bash tests/editor/run.sh   (exit 1 when any run has failures)
 set -u
 
@@ -32,6 +32,15 @@ for run in "${RUNS[@]}"; do
 	fi
 	echo "$result"
 	if ! printf '%s' "$result" | grep -q 'DONE pass=[0-9]* fail=0'; then
+		STATUS=1
+	fi
+done
+
+# Pure PHP checks (no WordPress needed).
+for t in "$DIR"/../php/*-test.php; do
+	[ -f "$t" ] || continue
+	echo "== php $(basename "$t")"
+	if ! php "$t" | tail -1; then
 		STATUS=1
 	fi
 done

@@ -125,7 +125,7 @@ altegena-invitation-editor/
 - **`line_height()`** - Unitless default line-height for layers without their own `lineHeight`.
   - Source: setting `print_default_line_height`, default 1.55, filter `altegena_default_line_height`.
   - Output as `--altegena-line-height` by `css_vars()`; the print layout uses the same value.
-- **Editor settings:** `button_color` ("Ana buton rengi", default `#1F1B16`; `css_vars()` also prints a readable `--altegena-button-text`, light gold on dark, ink on light) and `label_continue` ("Düzenlemeye devam et", shown on the trigger when the customer has passed at least one step).
+- **Editor settings:** `button_color` ("Ana buton rengi", default `#1F1B16`; `css_vars()` also prints `--altegena-button-text`: light gold or ink, whichever contrasts more) and `label_continue` ("Düzenlemeye devam et", shown on the trigger when the customer has passed at least one step).
 - **Adding a setting:** update `defaults()`, `text_defaults()` (for labels), the key list in `sanitize()`, and `render_page()`. If JS needs it, add it to the relevant `wp_localize_script` call.
 
 ### `Altegena_Design_Config` (class-design-config.php)
@@ -318,14 +318,16 @@ Mobile-first, one text per step, then a final review. jQuery IIFE exposing `wind
 - **Fields:** CSS `field-sizing: content`, JS fallback (`scrollHeight`), capped at 30% of the visible height; font-size 16px (no iOS zoom).
 - **Viewport and history:**
   - Root top/height follow `visualViewport` (iOS keyboard).
-  - Opening pushes `{altegenaEditor: <token per opening>}`; the steps sheet and the share dialog push their own entries. Back/Escape close the top overlay first, then the editor.
-  - `popstate` is interpreted from `history.state`, so self-started traversals need no bookkeeping.
+  - Opening pushes `{altegenaEditor: <page-load id>-<n>}`; the steps sheet and the share dialog push their own entries. Back/Escape close the top overlay first, then the editor.
+  - `popstate` is interpreted from `history.state`, so self-started traversals need no bookkeeping. The page-load id keeps entries left by a reload or an earlier visit apart.
+  - A `pageshow` from the back-forward cache (Back from the cart) closes an editor that was left open.
+  - Tapping Next/Back keeps the field focused (`mousedown` default prevented), so the phone keyboard stays open.
 - **Layer positioning:** unchanged and print-identical (see Print engine): `left + width/2` % centre with `translateX(-50%)` (+ `rotate(Ndeg)`), `white-space: pre`, canvas at config px size with `transform: translate() scale()`, line-height pinned on `.altegena-canvas`.
 - **Storage:**
   - Texts: `altegena_autosave_{product_id}` (same JSON as `#altegena-custom-data`). The pre-1.5.0 key `altegena_autosave_{pathname}` used by variable products is migrated on load.
   - Visited steps: `altegena_progress_{product_id}` = `{visited: [...]}`. Progress decides where the editor reopens and switches the trigger to `label_continue`.
   - All storage errors are swallowed.
-- **Add to cart:** `form.cart` serialize + `&add-to-cart=`, POST to the form action (unchanged contract). On success the progress is cleared, texts stay, then redirect to `altegena_config.cart_url`.
+- **Add to cart:** `form.cart` serialize + `&add-to-cart=`, POST to the form action (unchanged contract). `#altegena-custom-data` keeps the 1.4.9 shape: hidden layers carry no `text`, so orders get no meta row for them; the share request still gets every layer's text. On success the progress is cleared, texts stay, then redirect to `altegena_config.cart_url`.
 - **Share:**
   - Unchanged server flow: wait for fonts, then html2canvas capture of `buildCaptureClone()` (unzoomed, outside the editor so no paper texture, editor outlines removed), then `altegena_save_share`, then the share dialog (`altegena-ed__share-*`).
 - **CSS:**
@@ -468,7 +470,7 @@ Stored in `_invitation_json_config` post meta:
   - no npm/composer dependencies (vendored: html2canvas, plugin-update-checker);
   - PHP 7.4–8.4 compatible: no `match`, nullsafe, named arguments, union types or `str_contains`.
 - **Settings page:** Settings → Altegena Davetiye (Genel, Font denetimi). Per-product design is JSON post meta.
-- **Editor tests:** `bash tests/editor/run.sh` runs `unit.html` (steps/zoom logic) and `ui.html` (the real editor.js/editor.css on a fixture template) in headless Chrome.
+- **Editor tests:** `bash tests/editor/run.sh` runs `unit.html` (steps/zoom logic) and `ui.html` (the real editor.js/editor.css on a fixture template) in headless Chrome, then the plain-PHP checks in `tests/php/` (button text contrast).
   - Phone 390×844, desktop 1280×800, and phone with `?theme=hostile`: today's dm-omni editor rules plus generic theme element rules, which must not leak in.
   - `tests/editor/cdp.mjs` drives Chrome over the DevTools protocol (Node ≥ 22, no packages) because `--window-size` cannot emulate widths below 500px.
   - Tests use a `FakeHistory` (`Altegena_Editor.historyApi`); two "(real history)" tests use the browser's.
@@ -497,7 +499,7 @@ The plugin is theme-agnostic: sensible defaults, settings (**Settings → Altege
 `Altegena_Settings` is the hub: `::text($key)`, `::visibility()`, `::css_vars()`, `::line_height()`, `::get()`.
 
 ### Filters
-- `altegena_label_customize`, `altegena_label_add_to_cart`, `altegena_label_share`, `altegena_modal_title` — UI text
+- `altegena_label_customize`, `altegena_label_continue`, `altegena_label_add_to_cart`, `altegena_label_share`, `altegena_modal_title` — UI text
 - `altegena_share_message`, `altegena_og_title`, `altegena_og_description` — share message / OG text
 - `altegena_personalization_visibility` — `admin_only` (default) | `customer_and_admin` | `hidden`
 - `altegena_colors` — CSS variable → value

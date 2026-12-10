@@ -163,7 +163,7 @@ class Altegena_Settings
         return rtrim(rtrim(sprintf('%.4F', (float) $value), '0'), '.');
     }
 
-    /** Readable text color on a button background: light gold on dark, ink on light. */
+    /** Readable text color on a button background: whichever of light gold and ink contrasts more. */
     private static function contrast_text($hex)
     {
         $hex = ltrim((string) $hex, '#');
@@ -180,7 +180,10 @@ class Altegena_Settings
             $c = $c <= 0.03928 ? $c / 12.92 : pow(($c + 0.055) / 1.055, 2.4);
             $lum += $weights[$i] * $c;
         }
-        return $lum < 0.5 ? '#F3E3BE' : '#1F1B16';
+        // WCAG contrast against light gold (luminance 0.7774) and ink (0.0114).
+        $with_gold = (0.7774 + 0.05) / ($lum + 0.05);
+        $with_ink = ($lum + 0.05) / (0.0114 + 0.05);
+        return $with_gold >= $with_ink ? '#F3E3BE' : '#1F1B16';
     }
 
     /** Darken a hex color by an absolute amount (percent of 255). */

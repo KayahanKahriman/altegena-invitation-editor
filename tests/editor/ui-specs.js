@@ -274,9 +274,9 @@
 		var data = JSON.parse($('#altegena-custom-data').val());
 		T.eq(Object.keys(data), ['tarih', 'saat', 'salon_adi', 'salon', 'mesaj', 'davetlisiniz', 'kiz_ailesi', 'erkek_ailesi']);
 		Object.keys(data).forEach(function (k) {
-			T.eq(Object.keys(data[k]), ['label', 'text', 'fontFamily'], k);
+			// 1.4.9 shape: fixed (hidden) layers carry no text, so orders get no meta row for them.
+			T.eq(Object.keys(data[k]), k === 'davetlisiniz' ? ['label', 'fontFamily'] : ['label', 'text', 'fontFamily'], k);
 		});
-		T.eq(data.davetlisiniz.text, 'Davetlisiniz');
 		T.eq(data.mesaj.text.split('\n').length, 3);
 	});
 
@@ -842,6 +842,122 @@
 		var outline = rule.style.getPropertyValue('outline');
 		T.ok(/2px solid var\(--ed-accent\)/.test(outline), 'outline: ' + outline);
 	});
+
+	/* ---------------- Final review fixes ---------------- */
+
+	// A tap on a button: the browser moves focus to it on mousedown unless that is prevented.
+	function tap(el) {
+		el = $(el)[0];
+		var down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+		el.dispatchEvent(down);
+		if (!down.defaultPrevented) { el.focus(); }
+		el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
+		el.click();
+	}
+
+	T.test('tapping next and back keeps the field focused (keyboard stays open)', function () {
+		openEditor();
+		input().trigger('focus');
+		tap(root().find('.altegena-ed__next'));
+		T.eq(E.state.index, 1);
+		T.ok($(document.activeElement).is('#altegena-ed-input'), 'field focused after next: ' + document.activeElement.className);
+		tap(root().find('.altegena-ed__prev'));
+		T.eq(E.state.index, 0);
+		T.ok($(document.activeElement).is('#altegena-ed-input'), 'field focused after back');
+	});
+
+	T.test('tapping next without the keyboard open does not focus the field', function () {
+		openEditor();
+		tap(root().find('.altegena-ed__next'));
+		T.ok(!$(document.activeElement).is('#altegena-ed-input'), 'keyboard not opened');
+	});
+
+	T.test('an entry left by an earlier page load does not swallow back', function () {
+		openEditor();
+		var seq = parseInt(String(E._token).split('-').pop(), 10);
+		E.close();
+		return T.wait(20).then(function () {
+			// The earlier page load numbered its openings from 1 as well.
+			fakeHistory.pushState({ altegenaEditor: seq + 1 });
+			openEditor();
+			fakeHistory.back();
+			return T.wait(20);
+		}).then(function () {
+			T.ok(!E.isOpen(), 'one back closes the editor');
+		});
+	});
+
+	T.test('returning from the cart via back-forward cache closes the editor', function () {
+		var ajax = stubAjax('ok');
+		var nav = stubNavigate();
+		openEditor();
+		review();
+		$('.variation_id').val('7');
+		root().find('.altegena-ed__cart').trigger('click');
+		return T.wait(700).then(function () {
+			ajax.restore();
+			nav.restore();
+			T.eq(nav.length, 1, 'went to the cart');
+			window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+			T.ok(!E.isOpen(), 'editor closed');
+			T.ok(getComputedStyle(document.body).overflow !== 'hidden', 'page scrolls');
+			return T.wait(20);
+		}).then(function () {
+			T.ok(!fakeHistory.state || !fakeHistory.state.altegenaEditor, 'back on the page entry');
+			openEditor();
+			review();
+			T.ok(!root().find('.altegena-ed__cart').prop('disabled'), 'cart button usable again');
+		}, function (e) { ajax.restore(); nav.restore(); throw e; });
+	});
+
+	T.test('a share result after closing the editor is dropped', function () {
+		var origLoad = E.loadHtml2canvas;
+		var origCapture = E.captureCard;
+		var ajax = stubAjax('pending');
+		E.loadHtml2canvas = function () { return Promise.resolve(); };
+		E.captureCard = function () { return Promise.resolve('data:image/png;base64,AAAA'); };
+		var restore = function () { ajax.restore(); E.loadHtml2canvas = origLoad; E.captureCard = origCapture; };
+		openEditor();
+		review();
+		root().find('.altegena-ed__share').trigger('click');
+		return T.wait(20).then(function () {
+			E.close();
+			return T.wait(20);
+		}).then(function () {
+			ajax.deferred.resolve({ success: true, data: { url: 'https://example.test/davetiye/x/', image_url: '' } });
+			return T.wait(30);
+		}).then(function () {
+			restore();
+			T.eq($('.altegena-ed__share-overlay').length, 0, 'no share dialog');
+			openEditor();
+			T.eq($('.altegena-ed__share-overlay').length, 0, 'none on the next opening');
+			fakeHistory.back();
+			return T.wait(20);
+		}).then(function () {
+			T.ok(!E.isOpen(), 'one back closes the editor');
+		}, function (e) { restore(); throw e; });
+	});
+
+	T.test('desktop list keeps the current step in view', function () {
+		var cfg = JSON.parse(JSON.stringify(window.ALTEGENA_FIXTURE));
+		var extra = [];
+		for (var i = 0; i < 20; i++) {
+			var l = JSON.parse(JSON.stringify(cfg.layers[0]));
+			l.id = 'ek_' + i;
+			l.label = 'Ek metin ' + (i + 1);
+			extra.push(l);
+		}
+		cfg.layers = cfg.layers.concat(extra);
+		E.reset(cfg);
+		openEditor();
+		E.goTo(22);
+		var list = root().find('.altegena-ed__panel .altegena-ed__list');
+		var cur = list.find('.altegena-ed__item[data-step="22"]');
+		T.ok(inside(rect(cur), rect(list)), 'step 23 visible in the list');
+		var top = list[0].scrollTop;
+		E.goTo(21);
+		T.ok(Math.abs(root().find('.altegena-ed__panel .altegena-ed__list')[0].scrollTop - top) < 80, 'list did not jump back to the top');
+	}, { only: 'desktop' });
 
 	/* ---------------- Screenshot states (shots.sh: ui.html?shot=<state>) ---------------- */
 

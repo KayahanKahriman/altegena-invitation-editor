@@ -17,7 +17,10 @@
 	var Zoom = window.AltegenaZoom;
 	var NS = '.altegenaEd';
 	var DESKTOP_QUERY = '(min-width: 900px)';
-	var openSeq = 0; // each opening tags its history entries, so stale ones are recognised
+	// Each opening tags its history entries, so stale ones are recognised. The page id
+	// keeps entries left by an earlier load of this page (reload, back from the cart) apart.
+	var PAGE_ID = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+	var openSeq = 0;
 
 	function isDesktop() {
 		return !!(window.matchMedia && window.matchMedia(DESKTOP_QUERY).matches);
@@ -174,8 +177,18 @@
 			return data;
 		},
 
+		/**
+		 * Cart payload. Fixed (hidden) layers carry no text, as in 1.4.9, so orders get
+		 * no meta row for them (print uses the template text for those layers anyway).
+		 */
 		updateHiddenInput: function () {
-			$('#altegena-custom-data').val(JSON.stringify(this.buildTextMap()));
+			var data = this.buildTextMap();
+			this.layers.forEach(function (layer) {
+				if (layer.hidden_on_frontend) {
+					delete data[layer.id].text;
+				}
+			});
+			$('#altegena-custom-data').val(JSON.stringify(data));
 		},
 
 		/* ------------------------------------------------------------------
@@ -313,6 +326,7 @@
 		},
 
 		renderPanel: function () {
+			var listTop = this.$panel.find('.altegena-ed__list').scrollTop() || 0;
 			this.$panel.empty();
 			if (this.isReview()) {
 				this.$panel.append(this.buildReview());
@@ -321,7 +335,26 @@
 				this.autosize();
 			}
 			if (isDesktop()) {
-				this.$panel.append(this.buildList());
+				var $list = this.buildList();
+				this.$panel.append($list);
+				$list.scrollTop(listTop);
+				this.revealCurrent($list);
+			}
+		},
+
+		/** Scroll the list (only the list) so the current item is in view. */
+		revealCurrent: function ($list) {
+			var list = $list[0];
+			var item = $list.find('.altegena-ed__item[aria-current]')[0];
+			if (!list || !item) {
+				return;
+			}
+			var l = list.getBoundingClientRect();
+			var r = item.getBoundingClientRect();
+			if (r.top < l.top) {
+				list.scrollTop -= l.top - r.top;
+			} else if (r.bottom > l.bottom) {
+				list.scrollTop += r.bottom - l.bottom;
 			}
 		},
 
@@ -678,7 +711,8 @@
 			this.$root[0].hidden = false;
 			this.lockScroll(true);
 			this.syncViewport();
-			this._token = ++openSeq;
+			this._token = PAGE_ID + '-' + (++openSeq);
+			this._historyDepth = 0;
 			this.pushHistory({ altegenaEditor: this._token });
 			this.loadHtml2canvas().catch(function () { /* retried on Share */ });
 
@@ -848,6 +882,12 @@
 			this.$root.on('click' + NS, '.altegena-ed__close', function () {
 				self.close();
 			});
+			// Keep the field focused (the phone keyboard open) when Next / Back is tapped.
+			this.$root.on('mousedown' + NS, '.altegena-ed__next, .altegena-ed__prev', function (e) {
+				if ($(document.activeElement).is('.altegena-ed__input')) {
+					e.preventDefault();
+				}
+			});
 			this.$root.on('click' + NS, '.altegena-ed__next', function () {
 				self.next();
 			});
@@ -895,6 +935,16 @@
 			});
 			$(document).on('keydown' + NS, function (e) {
 				self.onKeydown(e.originalEvent || e);
+			});
+			// Back from the cart via the back-forward cache: the page comes back with the
+			// editor open on a spent review; close it and step back to the page's entry.
+			$(window).on('pageshow' + NS, function (e) {
+				var ev = e.originalEvent || e;
+				if (!ev.persisted || !self._open) {
+					return;
+				}
+				var st = self.hist().state || {};
+				self.close({ fromPop: st.altegenaEditor !== self._token, silent: true });
 			});
 			$(window).on('popstate' + NS, function () {
 				self.onPopState();
@@ -1055,6 +1105,9 @@
 				}).then(res => {
 					if (!res || !res.success || !res.data || !res.data.url) {
 						throw new Error('bad response');
+					}
+					if (!self._open) {
+						return; // closed while preparing
 					}
 					self.showShareDialog({
 						url: res.data.url,
