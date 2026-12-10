@@ -48,14 +48,15 @@
 
 	window.AltegenaTestHelpers = { root: root, layer: layer, openEditor: openEditor, waitFor: waitFor, key: key, rect: rect, visible: visible, inside: inside };
 
+	function editorEntry() { return !!(history.state && history.state.altegenaEditor); }
+
 	T.beforeEach(function () {
-		var wasOpen = E.isOpen();
-		if (wasOpen) { E.close(); }
+		if (E.isOpen()) { E.close(); }
 		try { localStorage.clear(); } catch (e) { /* ignore */ }
 		$('.variation_id').val('');
 		E.reset(window.ALTEGENA_FIXTURE);
-		// Let a pending history.back() from close() settle before the next pushState.
-		return wasOpen ? T.wait(80) : undefined;
+		// Let history steps started by close() land before the next test pushes entries.
+		return waitFor(function () { return !editorEntry(); }, 300).catch(function () { /* stale entry: tolerated */ });
 	});
 
 	/* ---------------- Task 4: shell ---------------- */
@@ -379,5 +380,131 @@
 		type('');
 		T.ok(isFinite(E.view.scale) && isFinite(E.view.tx) && isFinite(E.view.ty), 'finite view');
 		T.eq(layer('salon').text(), '');
+	});
+
+	/* ---------------- Task 6: steps list ---------------- */
+
+	var phone = window.innerWidth < 900;
+	function list() { return root().find('.altegena-ed__list'); }
+	function item(i) { return list().find('.altegena-ed__item[data-step="' + i + '"]'); }
+	function showList() { if (phone) { E.openSheet(); } }
+
+	T.test('list shows label above value with marks', function () {
+		openEditor();
+		E.next();
+		E.next();
+		showList();
+		T.ok(visible(list()), 'list visible');
+		T.eq(list().find('.altegena-ed__list-title').text(), 'Metinler');
+		T.eq(list().find('.altegena-ed__item').length, 8, '7 texts + review');
+		T.ok(item(0).find('.altegena-ed__mark').hasClass('is-done'), 'step 1 done');
+		T.ok(item(1).find('.altegena-ed__mark').hasClass('is-done'), 'step 2 done');
+		T.ok(item(2).find('.altegena-ed__mark').hasClass('is-current'), 'step 3 current');
+		T.ok(!item(3).find('.altegena-ed__mark').is('.is-done, .is-current'), 'step 4 empty');
+		var label = item(2).find('.altegena-ed__item-label');
+		var value = item(2).find('.altegena-ed__item-value');
+		T.eq(label.text(), 'Salon adı');
+		T.eq(value.text(), 'Kadıköy Evlendirme Dairesi');
+		T.ok(rect(value).top >= rect(label).bottom - 1, 'value below label');
+		T.eq(item(4).find('.altegena-ed__item-value').text(), 'Hayatımızın en güzel gününde sizleri de aramızda görmekten mutluluk duyarız');
+		T.ok(item(2).attr('aria-current') === 'step', 'aria-current on current item');
+	});
+
+	T.test('list value follows typing', function () {
+		openEditor();
+		E.goTo(1);
+		type('Saat 21.00');
+		showList();
+		T.eq(item(1).find('.altegena-ed__item-value').text(), 'Saat 21.00');
+	});
+
+	T.test('list item jumps to step', function () {
+		openEditor();
+		showList();
+		item(5).trigger('click');
+		T.eq(E.state.index, 5);
+		T.ok(!E.state.sheetOpen, 'sheet closed');
+		T.eq(E.state.visited, ['tarih'], 'step left via the list counts as visited');
+	});
+
+	T.test('review item jumps to review', function () {
+		openEditor();
+		showList();
+		var last = item(7);
+		T.ok(last.text().indexOf('Son kontrol') !== -1 && last.text().indexOf('Kartın tamamı') !== -1, 'review item text');
+		last.trigger('click');
+		T.eq(E.state.index, 7);
+	});
+
+	T.test('sheet opens from pill and closes on back', function () {
+		openEditor();
+		root().find('.altegena-ed__pill').trigger('click');
+		T.ok(E.state.sheetOpen, 'sheetOpen');
+		T.ok(visible(root().find('.altegena-ed__sheet')), 'sheet visible');
+		T.ok(visible(root().find('.altegena-ed__scrim')), 'scrim visible');
+		history.back();
+		return waitFor(function () { return !E.state.sheetOpen; }).then(function () {
+			T.ok(E.isOpen(), 'editor still open');
+			T.ok(!visible(root().find('.altegena-ed__sheet')), 'sheet hidden');
+		});
+	}, { only: 'mobile' });
+
+	T.test('escape closes sheet before editor', function () {
+		openEditor();
+		E.openSheet();
+		key('Escape');
+		T.ok(!E.state.sheetOpen, 'sheet closed');
+		T.ok(E.isOpen(), 'editor open');
+		T.ok($(document.activeElement).is('.altegena-ed__pill'), 'focus back on pill');
+	}, { only: 'mobile' });
+
+	T.test('scrim tap closes sheet', function () {
+		openEditor();
+		E.openSheet();
+		root().find('.altegena-ed__scrim').trigger('click');
+		T.ok(!E.state.sheetOpen, 'sheet closed');
+		T.ok(E.isOpen(), 'editor open');
+	}, { only: 'mobile' });
+
+	T.test('tab stays inside the open sheet', function () {
+		openEditor();
+		E.openSheet();
+		var f = E.focusables();
+		T.ok(f.length >= 8, 'items focusable');
+		T.ok(f.every(function (el) { return $(el).closest('.altegena-ed__sheet').length === 1; }), 'only sheet elements');
+	}, { only: 'mobile' });
+
+	T.test('closing with the sheet open unwinds history', function () {
+		openEditor();
+		E.openSheet();
+		root().find('.altegena-ed__close').trigger('click');
+		T.ok(!E.isOpen(), 'closed');
+		return T.wait(80).then(function () {
+			openEditor();
+			history.back();
+			return waitFor(function () { return !E.isOpen(); });
+		}).then(function () {
+			T.ok(!E.isOpen(), 'one back closes the reopened editor');
+		});
+	}, { only: 'mobile' });
+
+	T.test('desktop list always visible', function () {
+		openEditor();
+		T.ok(visible(list()), 'list visible without clicking');
+		T.ok(list().closest('.altegena-ed__panel').length === 1, 'in the right column');
+		T.ok(rect(list()).top >= rect(root().find('.altegena-ed__nav')).bottom - 1, 'under the step');
+		T.eq(getComputedStyle(list()[0]).overflowY, 'auto');
+		item(3).trigger('click');
+		T.eq(E.state.index, 3);
+	}, { only: 'desktop' });
+
+	T.test('back onto an entry of an earlier opening closes the editor', function () {
+		history.pushState({ altegenaEditor: -1 }, ''); // left behind by an earlier opening
+		openEditor();
+		history.back();
+		return waitFor(function () { return !E.isOpen(); }).then(function () {
+			history.back(); // drop the stale entry again
+			return T.wait(60);
+		});
 	});
 })(jQuery);

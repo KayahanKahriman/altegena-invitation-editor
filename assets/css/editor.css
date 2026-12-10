@@ -419,6 +419,143 @@ body.admin-bar #card-designer.altegena-ed {
 	filter: brightness(1.12);
 }
 
+/* ---------------------------------------------------------------------------
+ * Steps list (phone: bottom sheet; desktop: under the step)
+ * ------------------------------------------------------------------------- */
+
+#card-designer .altegena-ed__scrim {
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	background: rgba(31, 27, 22, .4);
+}
+
+#card-designer .altegena-ed__sheet {
+	position: absolute;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	z-index: 21;
+	display: flex;
+	flex-direction: column;
+	max-height: 82%;
+	padding: 8px 0 max(12px, env(safe-area-inset-bottom));
+	border-radius: 18px 18px 0 0;
+	background: var(--ed-surface);
+	box-shadow: 0 -8px 30px rgba(0, 0, 0, .2);
+	animation: altegena-ed-sheet-in .22s ease-out;
+}
+
+#card-designer .altegena-ed__sheet[hidden] {
+	display: none;
+}
+
+@keyframes altegena-ed-sheet-in {
+	from { transform: translateY(24px); opacity: 0; }
+	to { transform: none; opacity: 1; }
+}
+
+#card-designer .altegena-ed__handle {
+	flex: none;
+	width: 38px;
+	height: 4px;
+	margin: 0 auto 8px;
+	border-radius: 2px;
+	background: #D6D0C6;
+}
+
+#card-designer .altegena-ed__list {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow-y: auto;
+	-webkit-overflow-scrolling: touch;
+}
+
+#card-designer .altegena-ed__list-title {
+	padding: 4px 16px 6px;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+#card-designer .altegena-ed__item {
+	display: flex;
+	align-items: flex-start;
+	justify-content: flex-start;
+	gap: 12px;
+	width: 100%;
+	min-height: 48px;
+	padding: 9px 16px;
+	text-align: left;
+}
+
+#card-designer .altegena-ed__item:hover {
+	background: var(--ed-soft);
+}
+
+#card-designer .altegena-ed__item[aria-current] {
+	background: #F7F2EA;
+}
+
+#card-designer .altegena-ed__item.is-review {
+	margin-top: 4px;
+	padding-top: 13px;
+	border-top: 1px solid var(--ed-line);
+}
+
+#card-designer .altegena-ed__mark {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	margin-top: 1px;
+	border: 1.5px solid #CFC8BC;
+	border-radius: 50%;
+	font-size: 11px;
+	line-height: 1;
+}
+
+#card-designer .altegena-ed__mark.is-done {
+	border-color: var(--ed-btn);
+	background: var(--ed-btn);
+	color: var(--ed-btn-text);
+}
+
+#card-designer .altegena-ed__mark.is-done::before {
+	content: "✓";
+}
+
+#card-designer .altegena-ed__mark.is-current {
+	border: 2px solid var(--ed-accent);
+}
+
+#card-designer .altegena-ed__item-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+
+#card-designer .altegena-ed__item-label {
+	display: block;
+	font-size: 14.5px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+
+#card-designer .altegena-ed__item-value {
+	display: -webkit-box;
+	overflow: hidden;
+	color: var(--ed-muted);
+	font-size: 13.5px;
+	line-height: 1.35;
+	overflow-wrap: anywhere;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+}
+
 #card-designer .altegena-ed__live {
 	position: absolute;
 	width: 1px;
@@ -476,7 +613,22 @@ body.admin-bar #card-designer.altegena-ed {
 	#card-designer .altegena-ed__panel {
 		flex: 0 0 380px;
 		width: 380px;
+		overflow: hidden;
 		border-left: 1px solid var(--ed-line);
+	}
+
+	#card-designer .altegena-ed__panel > .altegena-ed__step {
+		flex: none;
+	}
+
+	#card-designer .altegena-ed__panel > .altegena-ed__list {
+		flex: 1 1 auto;
+		padding: 10px 4px 12px;
+		border-top: 1px solid var(--ed-line);
+	}
+
+	#card-designer .altegena-ed__nav {
+		position: static;
 	}
 }
 

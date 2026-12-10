@@ -17,6 +17,7 @@
 	var Zoom = window.AltegenaZoom;
 	var NS = '.altegenaEd';
 	var DESKTOP_QUERY = '(min-width: 900px)';
+	var openSeq = 0; // each opening tags its history entries, so stale ones are recognised
 
 	function isDesktop() {
 		return !!(window.matchMedia && window.matchMedia(DESKTOP_QUERY).matches);
@@ -45,7 +46,6 @@
 		storage: null,
 		_texts: {},
 		_open: false,
-		_ignorePop: false,
 		_historyDepth: 0,
 		_savedOverflow: null,
 
@@ -188,13 +188,17 @@
 				'<div class="altegena-ed__top">' +
 					'<button type="button" class="altegena-ed__close" aria-label="Kapat">' + CLOSE_ICON + '</button>' +
 					'<h2 id="altegena-ed-title" class="altegena-ed__title"></h2>' +
-					'<button type="button" class="altegena-ed__pill"></button>' +
+					'<button type="button" class="altegena-ed__pill" aria-haspopup="dialog" aria-expanded="false"></button>' +
 					'<span class="altegena-ed__top-end" aria-hidden="true"></span>' +
 				'</div>' +
 				'<div class="altegena-ed__progress" aria-hidden="true"><i></i></div>' +
 				'<div class="altegena-ed__body">' +
 					'<div class="altegena-ed__stage"><div class="altegena-canvas"></div></div>' +
 					'<div class="altegena-ed__panel"></div>' +
+				'</div>' +
+				'<div class="altegena-ed__scrim" hidden></div>' +
+				'<div class="altegena-ed__sheet" role="dialog" aria-modal="true" aria-label="Metinler" hidden>' +
+					'<div class="altegena-ed__handle" aria-hidden="true"></div>' +
 				'</div>' +
 				'<div class="altegena-ed__live" aria-live="polite"></div>'
 			);
@@ -203,6 +207,8 @@
 			this.$stage = $root.find('.altegena-ed__stage');
 			this.$canvas = $root.find('.altegena-canvas');
 			this.$panel = $root.find('.altegena-ed__panel');
+			this.$sheet = $root.find('.altegena-ed__sheet');
+			this.$scrim = $root.find('.altegena-ed__scrim');
 
 			var canvas = this.config.canvas;
 			this.$canvas.css({ width: canvas.width + 'px', height: canvas.height + 'px' });
@@ -216,8 +222,18 @@
 			});
 
 			if (window.ResizeObserver) {
+				this._desktop = isDesktop();
 				this._ro = new ResizeObserver(function () {
-					if (self._open) {
+					if (!self._open) {
+						return;
+					}
+					if (self._desktop !== isDesktop()) {
+						self._desktop = isDesktop();
+						if (self._desktop && self.state.sheetOpen) {
+							self.closeSheet();
+						}
+						self.renderState();
+					} else {
 						self.applyView(self.computeView());
 					}
 				});
@@ -297,6 +313,79 @@
 				this.$panel.append(this.buildStep());
 				this.autosize();
 			}
+			if (isDesktop()) {
+				this.$panel.append(this.buildList());
+			}
+		},
+
+		/** Steps list: one renderer, placed in the phone sheet or under the desktop step. */
+		buildList: function () {
+			var self = this;
+			var st = this.state;
+			var $list = $('<div class="altegena-ed__list">');
+			$list.append($('<h3 class="altegena-ed__list-title">').text('Metinler'));
+			var item = function (i, label, value, done) {
+				var current = st.index === i;
+				var $mark = $('<span class="altegena-ed__mark" aria-hidden="true">')
+					.toggleClass('is-current', current)
+					.toggleClass('is-done', done && !current);
+				var $btn = $('<button type="button" class="altegena-ed__item">').attr('data-step', i)
+					.append($mark)
+					.append($('<span class="altegena-ed__item-text">')
+						.append($('<strong class="altegena-ed__item-label">').text(label))
+						.append($('<span class="altegena-ed__item-value">').text(value)));
+				if (current) {
+					$btn.attr('aria-current', 'step');
+				}
+				return $btn;
+			};
+			st.steps.forEach(function (step, i) {
+				$list.append(item(i, step.label, self.listValue(step.id), st.visited.indexOf(step.id) !== -1));
+			});
+			$list.append(item(st.steps.length, 'Son kontrol', 'Kartın tamamı', false).addClass('is-review'));
+			return $list;
+		},
+
+		listValue: function (id) {
+			return String(this._texts[id] || '').replace(/\s*\n\s*/g, ' ');
+		},
+
+		openSheet: function () {
+			if (!this._open || this.state.sheetOpen) {
+				return;
+			}
+			this.state.sheetOpen = true;
+			this.$sheet.children('.altegena-ed__list').remove();
+			this.$sheet.append(this.buildList());
+			this.$sheet[0].hidden = false;
+			this.$scrim[0].hidden = false;
+			this.$root.find('.altegena-ed__pill').attr('aria-expanded', 'true');
+			this.pushHistory({ altegenaEditor: this._token, sheet: 1 });
+			var $focus = this.$sheet.find('.altegena-ed__item[aria-current]').first();
+			($focus.length ? $focus : this.$sheet.find('.altegena-ed__item').first()).trigger('focus');
+		},
+
+		/** opts.fromPop: the browser already went back; opts.noFocus: caller moves focus. */
+		closeSheet: function (opts) {
+			opts = opts || {};
+			if (!this.state.sheetOpen) {
+				return;
+			}
+			this.state.sheetOpen = false;
+			this.$sheet[0].hidden = true;
+			this.$scrim[0].hidden = true;
+			this.$root.find('.altegena-ed__pill').attr('aria-expanded', 'false');
+			if (!opts.fromPop && this._historyDepth > 1) {
+				this._historyDepth--;
+				try {
+					history.back();
+				} catch (e) {
+					// ignore
+				}
+			}
+			if (!opts.noFocus) {
+				this.$root.find('.altegena-ed__pill').trigger('focus');
+			}
 		},
 
 		buildStep: function () {
@@ -345,6 +434,7 @@
 			var text = el.value;
 			this._texts[step.id] = text;
 			this.$layer(step.id).text(text);
+			this.$root.find('.altegena-ed__item[data-step="' + this.state.index + '"] .altegena-ed__item-value').text(this.listValue(step.id));
 			this.updateHiddenInput();
 			Steps.saveAutosave(this.storage, this.productId, this.buildTextMap());
 			this.autosize();
@@ -500,7 +590,8 @@
 			this.$root[0].hidden = false;
 			this.lockScroll(true);
 			this.syncViewport();
-			this.pushHistory({ altegenaEditor: 1 });
+			this._token = ++openSeq;
+			this.pushHistory({ altegenaEditor: this._token });
 			this.loadHtml2canvas().catch(function () { /* retried on Share */ });
 
 			this.renderState();
@@ -519,16 +610,17 @@
 			}
 			this._open = false;
 			this.state.sheetOpen = false;
+			this.$sheet[0].hidden = true;
+			this.$scrim[0].hidden = true;
 			this.$root[0].hidden = true;
 			this.$root.css({ top: '', height: '', bottom: '' });
 			this.lockScroll(false);
 
 			if (!opts.fromPop && this._historyDepth > 0) {
-				this._ignorePop = true;
 				try {
 					history.go(-this._historyDepth);
 				} catch (e) {
-					this._ignorePop = false;
+					// ignore
 				}
 			}
 			this._historyDepth = 0;
@@ -548,15 +640,27 @@
 			}
 		},
 
+		/**
+		 * The history entry we arrived at says what should be open, so the
+		 * traversals we start ourselves (closing the sheet or the editor) need
+		 * no bookkeeping: they land where the UI already is.
+		 */
 		onPopState: function () {
-			if (this._ignorePop) {
-				this._ignorePop = false;
-				return;
-			}
 			if (!this._open) {
 				return;
 			}
-			this._historyDepth = Math.max(0, this._historyDepth - 1);
+			var st = history.state || {};
+			if (st.altegenaEditor === this._token && st.sheet) {
+				return;
+			}
+			if (st.altegenaEditor === this._token) {
+				if (this.state.sheetOpen) {
+					this._historyDepth = 1;
+					this.closeSheet({ fromPop: true });
+				}
+				return;
+			}
+			this._historyDepth = 0;
 			this.close({ fromPop: true });
 		},
 
@@ -595,7 +699,8 @@
 		},
 
 		focusables: function () {
-			return this.$root.find('button, [href], textarea, input, select, [tabindex]:not([tabindex="-1"])')
+			var $scope = this.state.sheetOpen ? this.$sheet : this.$root;
+			return $scope.find('button, [href], textarea, input, select, [tabindex]:not([tabindex="-1"])')
 				.filter(function () {
 					return !this.disabled && $(this).is(':visible');
 				}).toArray();
@@ -609,7 +714,7 @@
 			var first = f[0];
 			var last = f[f.length - 1];
 			var active = document.activeElement;
-			var inside = this.$root[0].contains(active);
+			var inside = (this.state.sheetOpen ? this.$sheet : this.$root)[0].contains(active);
 			if (e.shiftKey && (active === first || !inside)) {
 				e.preventDefault();
 				last.focus();
@@ -627,7 +732,11 @@
 				this.trapTab(e);
 			} else if (e.key === 'Escape' || e.key === 'Esc') {
 				e.preventDefault();
-				this.close();
+				if (this.state.sheetOpen) {
+					this.closeSheet();
+				} else {
+					this.close();
+				}
 			}
 		},
 
@@ -641,6 +750,23 @@
 			});
 			this.$root.on('click' + NS, '.altegena-ed__prev', function () {
 				self.prev();
+			});
+			this.$root.on('click' + NS, '.altegena-ed__pill', function () {
+				self.openSheet();
+			});
+			this.$root.on('click' + NS, '.altegena-ed__scrim', function () {
+				self.closeSheet();
+			});
+			this.$root.on('click' + NS, '.altegena-ed__item', function () {
+				var i = parseInt(this.getAttribute('data-step'), 10);
+				var fromSheet = self.state.sheetOpen;
+				self.closeSheet({ noFocus: true });
+				self.goTo(i);
+				if (fromSheet) {
+					self.$root.find('.altegena-ed__pill').trigger('focus');
+				} else {
+					self.$panel.find('.altegena-ed__item[data-step="' + i + '"]').trigger('focus');
+				}
 			});
 			this.$root.on('input' + NS, '.altegena-ed__input', function () {
 				self.onInput(this);

@@ -23,7 +23,8 @@ for run in "${RUNS[@]}"; do
 	fi
 	url="file://$(printf '%s' "$DIR/$page" | sed 's/ /%20/g')"
 	profile="$(mktemp -d)"
-	out="$("$CHROME" --headless=new --disable-gpu --no-first-run --no-default-browser-check \
+	# perl alarm: a hung page (e.g. navigated away) fails the run instead of blocking.
+	out="$(perl -e 'alarm shift; exec @ARGV' 90 "$CHROME" --headless=new --disable-gpu --no-first-run --no-default-browser-check \
 		--user-data-dir="$profile" --window-size="$w,$h" --allow-file-access-from-files \
 		--virtual-time-budget=20000 --dump-dom "$url" 2>/dev/null)"
 	rm -rf "$profile"
